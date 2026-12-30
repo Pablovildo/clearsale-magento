@@ -117,7 +117,7 @@ class Client
     {
         $curl = $this->curlFactory->create();
         $curl->setTimeout(self::TIMEOUT);
-        // El cliente de las primeras versiones de Magento 2.4 no entiende las respuestas HTTP/2.
+        // Evita diferencias en cómo Magento interpreta las cabeceras HTTP/2.
         $curl->setOption(CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_1_1);
         $curl->setHeaders([
             'Content-Type' => 'application/json',

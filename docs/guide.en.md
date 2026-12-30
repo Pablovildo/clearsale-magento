@@ -2,11 +2,11 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.1.0. Last updated: December 30, 2026.
+Documented version: 0.2.0. Last updated: December 30, 2026.
 
 ## 1. Summary
 
-This module connects a Magento 2 store to ClearSale. It sends every order charged with Payway Argentina for fraud analysis, holds it until there is a decision, and applies the result.
+This module connects an **Adobe Commerce 2.4.9** store (the commercial version of Magento) to ClearSale. It sends every order charged with Payway Argentina for fraud analysis, holds it until there is a decision, and applies the result.
 
 **Status:** ready for a technical team to validate on a test store. **Do not use it in production yet**, because the tests in [section 9](#9-what-is-tested-and-what-is-missing) are still pending.
 
@@ -52,13 +52,27 @@ The analysis happens **after the charge**, because the Payway module charges and
 
 ## 4. Requirements
 
-- Magento Open Source or Adobe Commerce 2.4 and PHP 7.4, or later.
-- The `Prisma_Decidir` module, installed and charging.
+- Adobe Commerce 2.4.9 with PHP 8.5. PHP 8.4 and Magento Open Source 2.4.9 are also accepted.
+- The `Prisma_Decidir` module, in a version compatible with PHP 8.5.
 - A working Magento cron.
 - A public site with HTTPS, to receive the webhook.
 - ClearSale `ApiKey`, `ClientID` and `ClientSecret`.
 
-**Check your Magento version.** The public copy of `Prisma_Decidir` 1.2.0 declares PHP 7.3 or 7.4, which matches Magento 2.4.0 to 2.4.3. Adobe no longer supports those versions. If the store runs a newer one, ask Payway for the compatible module and check that it keeps the `decidir` code and the same data.
+### The Payway module and PHP 8.5
+
+**The public version of `Prisma_Decidir` (1.2.0) is not compatible with PHP 8.5.** This was checked by reading and analyzing its code, without running it in a store:
+
+- It declares only PHP 7.3 or 7.4, so Composer does not install it.
+- Even if copied by hand, PHP 8.5 raises deprecation notices in `Config.php`, `Info.php`, its promotions module and its SDK. Magento turns those notices into errors, and the payment method may fail.
+
+Before installing this module, ask Payway for a version for Adobe Commerce 2.4.9 with PHP 8.5. Check that it keeps the `decidir` code and the same payment data. If they change, `Observer/CaptureCard.php` and `Model/PaywayPayment.php` must be adapted.
+
+### Adobe Commerce specifics
+
+- **Adobe Commerce on cloud:** add the module to the project repository, in `app/code`, and enable it in `app/etc/config.php`. It cannot be copied straight to the server.
+- **PHP 8.5:** Adobe published patch [AC-17975](https://experienceleague.adobe.com/en/docs/commerce-operations/tools/quality-patches-tool/patches-available-in-qpt/v1-1-83/ac-17975) for 2.4.9 errors on that version. Ask your team whether it applies.
+- **Asynchronous orders (`AsyncOrder`):** off by default. Do not turn it on for Payway: the order would be processed outside the purchase, and the cardholder, DNI and fingerprint would be lost.
+- **Gift cards, reward points and store credit:** only the amount charged to the card is reported to ClearSale as the payment.
 
 ## 5. Installation
 
@@ -173,22 +187,23 @@ Every order paid with Payway shows a **ClearSale** block with the analysis, the 
 
 ## 9. What is tested and what is missing
 
-Tests from December 30, 2026 with the Magento Open Source 2.4.8 code and PHP 8.3.
+Tests from December 30, 2026 with PHP 8.5 and the code of Magento Open Source 2.4.9, the base of Adobe Commerce. Adobe Commerce's own code requires a license and could not be used.
 
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
 | Order data, hold, decisions, retries, duplicates and webhook | 60 checks with Magento's classes and simulated answers, without a database |
-| Login, submission and status check | Tested with the real ClearSale sandbox and a sample order |
+| Login, submission and status check | Tested with the real ClearSale sandbox and a sample order, on Magento 2.4.8 and PHP 8.3 |
 | Fingerprint | Tested in a browser, with simulated ClearSale scripts |
-| Installed Magento store: database, admin and cron | **Not tested** |
+| Installed Adobe Commerce store: database, admin and cron | **Not tested** |
 | Real purchase with `Prisma_Decidir` | **Not tested.** It was integrated by reading the code of version 1.2.0 |
-| Magento 2.4.0 to 2.4.7 and PHP 7.4 | **Not tested** |
+| Versions before 2.4.9 | Not supported |
 | Production | **Not tested** |
 
 ### Validation list
 
-- [ ] Installation on a test store with the merchant's Magento and PHP versions.
+- [ ] Payway provides a module compatible with Adobe Commerce 2.4.9 and PHP 8.5.
+- [ ] Installation on a test store with Adobe Commerce 2.4.9 and PHP 8.5.
 - [ ] Approved Payway purchase: ClearSale receives BIN, last 4 digits, holder, DNI, expiry and installments.
 - [ ] Purchase with an installment promotion: the real number arrives.
 - [ ] Declined payment: the order is neither created nor sent.
@@ -229,3 +244,5 @@ The tests do not need an installed store:
 ```bash
 MAGENTO_PATH=/path/to/magento php tests/run.php
 ```
+
+Use a copy that is not compiled, that is, without `generated/metadata`.

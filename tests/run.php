@@ -25,6 +25,9 @@ use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\OrderFactory;
 
+if (is_dir((getenv('MAGENTO_PATH') ?: '.') . '/generated/metadata')) {
+    exit("Magento está compilado y no acepta las piezas simuladas. Usa una copia sin compilar.\n");
+}
 require (getenv('MAGENTO_PATH') ?: '.') . '/app/bootstrap.php';
 error_reporting(E_ALL);
 

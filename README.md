@@ -1,10 +1,12 @@
-# Antifraude ClearSale para Magento 2
+# Antifraude ClearSale para Adobe Commerce 2.4.9
 
 **Guía completa · Complete guide · Guia completo:** [Español](docs/guia.es.md) · [English](docs/guide.en.md) · [Português](docs/guia.pt-BR.md)
 
-Módulo de Magento 2 que envía a ClearSale los pedidos cobrados con **Payway Argentina** y aplica su decisión en la tienda. Es un proyecto independiente, no un producto oficial de ClearSale, Payway ni Adobe.
+Módulo para Adobe Commerce 2.4.9 (Magento) que envía a ClearSale los pedidos cobrados con **Payway Argentina** y aplica su decisión en la tienda. Es un proyecto independiente, no un producto oficial de ClearSale, Payway ni Adobe.
 
-**Estado: 0.1.0, en desarrollo.** Compila con Magento Open Source 2.4.8, su lógica pasa las pruebas en memoria y el sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda instalada: no usar en producción.
+**Estado: 0.2.0, en desarrollo.** Compila y pasa sus pruebas en memoria con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce. El sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda Adobe Commerce instalada: no usar en producción.
+
+**Importante:** la versión pública del módulo de Payway (1.2.0) no es compatible con PHP 8.5. [Mira qué hace falta](docs/guia.es.md#el-módulo-de-payway-y-php-85).
 
 ## Qué hace
 
@@ -16,9 +18,9 @@ Módulo de Magento 2 que envía a ClearSale los pedidos cobrados con **Payway Ar
 
 ## Requisitos
 
-- Magento 2.4 y PHP 7.4 o superior.
-- El módulo de Payway para Magento (`Prisma_Decidir`). [Revisa sus versiones compatibles](docs/guia.es.md#4-requisitos).
-- El cron de Magento en funcionamiento.
+- Adobe Commerce o Magento Open Source 2.4.9, con PHP 8.5. También admite PHP 8.4.
+- El módulo de Payway para Magento (`Prisma_Decidir`), en una versión compatible con PHP 8.5.
+- El cron de Adobe Commerce en funcionamiento.
 - `ApiKey`, `ClientID` y `ClientSecret` de ClearSale.
 
 ## Instalación
@@ -42,3 +44,5 @@ No necesitan una tienda instalada ni usan una base de datos. Solo hace falta el 
 ```bash
 MAGENTO_PATH=/ruta/a/magento php tests/run.php
 ```
+
+Usa una copia sin compilar, es decir, sin `generated/metadata`.
