@@ -1,0 +1,25 @@
+<?php
+/** @var \Magento\Backend\Block\Template $block */
+/** @var \Magento\Framework\Escaper $escaper */
+/** @var \Csfm\ClearSale\ViewModel\OrderPanel $panel */
+$panel = $block->getData('view_model');
+if (!$panel->isVisible()) {
+    return;
+}
+?>
+<section class="admin__page-section">
+    <div class="admin__page-section-title"><span class="title">ClearSale</span></div>
+    <div class="admin__page-section-content">
+        <table class="admin__table-secondary order-information-table">
+            <?php foreach ($panel->rows() as $label => $value): ?>
+                <tr><th><?= $escaper->escapeHtml($label) ?></th><td><?= $escaper->escapeHtml($value) ?></td></tr>
+            <?php endforeach; ?>
+        </table>
+        <?php if ($panel->canSync()): ?>
+            <form action="<?= $escaper->escapeUrl($panel->syncUrl()) ?>" method="post">
+                <?= $block->getBlockHtml('formkey') ?>
+                <button type="submit" class="action-default scalable"><span><?= $escaper->escapeHtml(__('Enviar a ClearSale o actualizar')) ?></span></button>
+            </form>
+        <?php endif; ?>
+    </div>
+</section>

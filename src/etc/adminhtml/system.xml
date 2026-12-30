@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="csfm_clearsale" translate="label" type="text" sortOrder="900" showInDefault="1" showInWebsite="1" showInStore="1">
+            <label>ClearSale</label>
+            <tab>sales</tab>
+            <resource>Csfm_ClearSale::config</resource>
+            <group id="general" translate="label comment" type="text" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1">
+                <label>Análisis de fraude</label>
+                <comment>Analiza los pedidos cobrados con Payway.</comment>
+                <field id="webhook" translate="label comment" type="label" sortOrder="5" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>URL del webhook</label>
+                    <comment>Entrégala a ClearSale.</comment>
+                    <frontend_model>Csfm\ClearSale\Block\Adminhtml\System\WebhookUrl</frontend_model>
+                </field>
+                <field id="enabled" translate="label" type="select" sortOrder="10" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Enviar pedidos a ClearSale</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                </field>
+                <field id="environment" translate="label" type="select" sortOrder="20" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Ambiente</label>
+                    <source_model>Csfm\ClearSale\Model\Config\Source\Environment</source_model>
+                </field>
+                <field id="api_key" translate="label" type="obscure" sortOrder="30" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>ApiKey</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                </field>
+                <field id="client_id" translate="label" type="text" sortOrder="40" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>ClientID</label>
+                    <validate>validate-no-html-tags</validate>
+                </field>
+                <field id="client_secret" translate="label" type="obscure" sortOrder="50" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>ClientSecret</label>
+                    <backend_model>Magento\Config\Model\Config\Backend\Encrypted</backend_model>
+                </field>
+                <field id="app_id" translate="label comment" type="text" sortOrder="60" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>APP_ID del fingerprint</label>
+                    <comment>Es visible en la tienda. Si queda vacío se usan los primeros 10 caracteres del ClientID.</comment>
+                </field>
+                <field id="location" translate="label comment" type="select" sortOrder="70" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Región de análisis</label>
+                    <source_model>Csfm\ClearSale\Model\Config\Source\Location</source_model>
+                    <comment>La que ClearSale asignó a tu cuenta.</comment>
+                </field>
+                <field id="passive" translate="label comment" type="select" sortOrder="80" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Modo pasivo</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <comment>Registra la decisión sin retener el pedido. Recomendado para empezar.</comment>
+                </field>
+                <field id="document_source" translate="label comment" type="select" sortOrder="90" showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Documento del comprador</label>
+                    <source_model>Csfm\ClearSale\Model\Config\Source\DocumentSource</source_model>
+                    <comment>Si el dato elegido falta, se usa el documento del titular de la tarjeta.</comment>
+                </field>
+                <field id="reference_prefix" translate="label comment" type="text" sortOrder="100" showInDefault="1" showInWebsite="1" showInStore="1">
+                    <label>Prefijo del pedido</label>
+                    <validate>validate-length maximum-length-18</validate>
+                    <comment>Imprescindible si varias tiendas, o una tienda y su copia de pruebas, comparten la cuenta de ClearSale. Por ejemplo, AR-.</comment>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

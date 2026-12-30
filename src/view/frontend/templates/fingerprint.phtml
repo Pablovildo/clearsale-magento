@@ -1,0 +1,19 @@
+<?php
+/** @var \Magento\Framework\View\Element\Template $block */
+/** @var \Magento\Framework\Escaper $escaper */
+/** @var \Csfm\ClearSale\ViewModel\Fingerprint $view */
+$view = $block->getData('view_model');
+if (!$view->isActive()) {
+    return;
+}
+?>
+<?php if ($view->page() !== ''): ?>
+<meta name="cs:page" content="<?= $escaper->escapeHtmlAttr($view->page()) ?>">
+<?php endif; ?>
+<?php if ($view->description() !== ''): ?>
+<meta name="cs:description" content="<?= $escaper->escapeHtmlAttr($view->description()) ?>">
+<?php endif; ?>
+<script defer src="<?= $escaper->escapeUrl($block->getViewFileUrl('Csfm_ClearSale::js/fingerprint.js')) ?>"
+    data-app-id="<?= $escaper->escapeHtmlAttr($view->appId()) ?>"
+    data-cookie="<?= $escaper->escapeHtmlAttr($view->cookieName()) ?>"
+    data-consent="<?= $escaper->escapeHtmlAttr($view->consentWebsite()) ?>"></script>

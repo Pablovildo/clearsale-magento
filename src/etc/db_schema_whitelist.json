@@ -1,0 +1,27 @@
+{
+    "csfm_analysis": {
+        "column": {
+            "order_id": true,
+            "reference": true,
+            "session_id": true,
+            "has_fingerprint": true,
+            "state": true,
+            "known": true,
+            "code": true,
+            "score": true,
+            "managed_status": true,
+            "attempt": true,
+            "next_run": true,
+            "card": true,
+            "created_at": true
+        },
+        "index": {
+            "CSFM_ANALYSIS_REFERENCE": true,
+            "CSFM_ANALYSIS_NEXT_RUN": true
+        },
+        "constraint": {
+            "PRIMARY": true,
+            "CSFM_ANALYSIS_ORDER_ID_SALES_ORDER_ENTITY_ID": true
+        }
+    }
+}

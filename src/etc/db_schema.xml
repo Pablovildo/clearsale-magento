@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="csfm_analysis" resource="sales" engine="innodb" comment="Pedidos analizados por ClearSale">
+        <column xsi:type="int" name="order_id" unsigned="true" nullable="false" identity="false" comment="Pedido"/>
+        <column xsi:type="varchar" name="reference" nullable="true" length="50" comment="ID enviado a ClearSale"/>
+        <column xsi:type="varchar" name="session_id" nullable="false" length="36" comment="SessionID del fingerprint"/>
+        <column xsi:type="boolean" name="has_fingerprint" nullable="false" default="true" comment="El navegador entregó el SessionID"/>
+        <column xsi:type="varchar" name="state" nullable="false" length="10" comment="queued, sent, done, failed o skipped"/>
+        <column xsi:type="varchar" name="known" nullable="true" length="10" comment="tried o accepted: si ClearSale pudo recibirlo"/>
+        <column xsi:type="varchar" name="code" nullable="true" length="10" comment="Estado de ClearSale"/>
+        <column xsi:type="varchar" name="score" nullable="true" length="20" comment="Puntaje"/>
+        <column xsi:type="varchar" name="managed_status" nullable="true" length="32" comment="Estado que puso este módulo"/>
+        <column xsi:type="smallint" name="attempt" unsigned="true" nullable="false" default="0" comment="Reintentos o consultas"/>
+        <column xsi:type="int" name="next_run" unsigned="true" nullable="false" default="0" comment="Próxima tarea, en segundos Unix; 0 si no hay"/>
+        <column xsi:type="text" name="card" nullable="true" comment="Titular y documento, cifrados. Se borran tras el envío"/>
+        <column xsi:type="timestamp" name="created_at" nullable="false" default="CURRENT_TIMESTAMP" on_update="false" comment="Alta"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="order_id"/>
+        </constraint>
+        <constraint xsi:type="foreign" referenceId="CSFM_ANALYSIS_ORDER_ID_SALES_ORDER_ENTITY_ID" table="csfm_analysis" column="order_id" referenceTable="sales_order" referenceColumn="entity_id" onDelete="CASCADE"/>
+        <index referenceId="CSFM_ANALYSIS_REFERENCE" indexType="btree">
+            <column name="reference"/>
+        </index>
+        <index referenceId="CSFM_ANALYSIS_NEXT_RUN" indexType="btree">
+            <column name="next_run"/>
+        </index>
+    </table>
+</schema>
