@@ -13,8 +13,8 @@ use Magento\Store\Model\StoreManagerInterface;
  */
 class Config
 {
-    /** Código del medio de pago del módulo Prisma_Decidir (Payway). */
-    public const PAYMENT_METHOD = 'decidir';
+    /** Medios de pago que se analizan: Csfm_Payway y Prisma_Decidir, los dos de Payway. */
+    public const PAYMENT_METHODS = ['csfm_payway', 'decidir'];
 
     private const PATH = 'csfm_clearsale/general/';
 

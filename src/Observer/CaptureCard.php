@@ -11,7 +11,7 @@ use Magento\Quote\Api\Data\PaymentInterface;
 use Magento\Quote\Model\Quote\Payment;
 
 /**
- * El checkout de Payway envía el titular y su documento, pero su módulo no los conserva.
+ * Titular y documento: primero los del formulario; después, si el módulo de Payway los informa, los confirmados.
  */
 class CaptureCard implements ObserverInterface
 {
@@ -24,6 +24,10 @@ class CaptureCard implements ObserverInterface
 
     public function execute(Observer $observer): void
     {
+        if (is_array($observer->getData('card'))) {
+            $this->card->confirm((int)$observer->getData('quote_id'), $observer->getData('card'));
+            return;
+        }
         $payment = $observer->getData('payment_model');
         $data = $observer->getData('data');
         $additional = $data instanceof DataObject ? $data->getData(PaymentInterface::KEY_ADDITIONAL_DATA) : null;

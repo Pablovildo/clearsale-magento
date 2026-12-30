@@ -4,9 +4,9 @@
 
 Módulo para Adobe Commerce 2.4.9 (Magento) que envía a ClearSale los pedidos cobrados con **Payway Argentina** y aplica su decisión en la tienda. Es un proyecto independiente, no un producto oficial de ClearSale, Payway ni Adobe.
 
-**Estado: 0.2.0, en desarrollo.** Compila y pasa sus pruebas en memoria con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce. El sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda Adobe Commerce instalada: no usar en producción.
+**Estado: 0.3.0, en desarrollo.** Compila y pasa sus pruebas en memoria con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce. El sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda Adobe Commerce instalada: no usar en producción.
 
-**Importante:** la versión pública del módulo de Payway (1.2.0) no es compatible con PHP 8.5. [Mira qué hace falta](docs/guia.es.md#el-módulo-de-payway-y-php-85).
+**Módulo de Payway recomendado:** [Payway para Adobe Commerce](https://github.com/Pablovildo/payway-magento), que funciona con PHP 8.5. También reconoce `Prisma_Decidir`, pero su versión pública (1.2.0) [no es compatible con PHP 8.5](docs/guia.es.md#prisma_decidir-y-php-85).
 
 ## Qué hace
 
@@ -14,12 +14,13 @@ Módulo para Adobe Commerce 2.4.9 (Magento) que envía a ClearSale los pedidos c
 - Envía BIN, últimos 4 dígitos, titular, DNI, vencimiento, marca, cuotas reales y ticket. No lee el número completo ni el CVV.
 - Retiene el pedido con la retención propia de Magento mientras no hay decisión, y reintenta si ClearSale no responde.
 - Recibe la decisión por webhook, con una consulta periódica de respaldo.
+- Con el módulo de Payway recomendado, puede cobrar recién cuando ClearSale aprueba y anular si rechaza.
 - No pisa cambios hechos a mano ni reembolsa por su cuenta.
 
 ## Requisitos
 
 - Adobe Commerce o Magento Open Source 2.4.9, con PHP 8.5. También admite PHP 8.4.
-- El módulo de Payway para Magento (`Prisma_Decidir`), en una versión compatible con PHP 8.5.
+- Un módulo de Payway: [Payway para Adobe Commerce](https://github.com/Pablovildo/payway-magento) o `Prisma_Decidir`.
 - El cron de Adobe Commerce en funcionamiento.
 - `ApiKey`, `ClientID` y `ClientSecret` de ClearSale.
 

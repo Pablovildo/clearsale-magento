@@ -42,7 +42,7 @@ class Sync extends Action implements HttpPostActionInterface
         $orderId = (int)$this->getRequest()->getParam('order_id');
         try {
             $order = $this->orders->get($orderId);
-            if ($order->getPayment()->getMethod() !== Config::PAYMENT_METHOD
+            if (!in_array($order->getPayment()->getMethod(), Config::PAYMENT_METHODS, true)
                 || !$this->config->hasCredentials((int)$order->getStoreId())
             ) {
                 $this->messageManager->addErrorMessage(__('Solo se analizan pedidos pagados con Payway y con las credenciales de ClearSale cargadas.'));

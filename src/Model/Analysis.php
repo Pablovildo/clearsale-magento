@@ -5,6 +5,7 @@ namespace Csfm\ClearSale\Model;
 
 use Csfm\ClearSale\Exception\ApiException;
 use Magento\Framework\Encryption\EncryptorInterface;
+use Magento\Framework\Event\ManagerInterface;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Sales\Model\Order;
 use Magento\Sales\Model\OrderFactory;
@@ -15,6 +16,7 @@ use Magento\Sales\Model\ResourceModel\Order as OrderResource;
  */
 class Analysis
 {
+    public const WAITING = 'waiting';
     public const QUEUED = 'queued';
     public const SENT = 'sent';
     public const DONE = 'done';
@@ -25,6 +27,9 @@ class Analysis
     public const TRIED = 'tried';
     public const ACCEPTED = 'accepted';
 
+    /** Avisa que se aplicó una decisión. Csfm_Payway cobra o anula las autorizaciones. */
+    public const EVENT_DECISION = 'csfm_clearsale_decision';
+
     public const STATUS_ANALYZING = 'csfm_analyzing';
     public const STATUS_REJECTED = 'csfm_rejected';
 
@@ -34,6 +39,10 @@ class Analysis
     /** Primeras esperas entre consultas; después, una por hora. */
     private const POLL_MINUTES = [5, 10, 15, 30];
     private const MAX_POLLS = 172; // Unos siete días.
+
+    /** Consultas de un pago sin confirmar: cada dos minutos la primera hora, luego cada diez, unos cuatro días. */
+    private const FAST_WAITS = 30;
+    private const MAX_WAITS = 600;
 
     /** Si un proceso se corta durante una tarea, otro la retoma pasado este tiempo. */
     private const TASK_SECONDS = 300;
@@ -47,6 +56,7 @@ class Analysis
     private LockManagerInterface $locks;
     private OrderFactory $orderFactory;
     private OrderResource $orderResource;
+    private ManagerInterface $events;
 
     public function __construct(
         Config $config,
@@ -57,7 +67,8 @@ class Analysis
         EncryptorInterface $encryptor,
         LockManagerInterface $locks,
         OrderFactory $orderFactory,
-        OrderResource $orderResource
+        OrderResource $orderResource,
+        ManagerInterface $events
     ) {
         $this->config = $config;
         $this->records = $records;
@@ -68,27 +79,31 @@ class Analysis
         $this->locks = $locks;
         $this->orderFactory = $orderFactory;
         $this->orderResource = $orderResource;
+        $this->events = $events;
     }
 
     /**
-     * Empieza el análisis de un pedido recién cobrado.
+     * Empieza el análisis de un pedido recién cobrado, o espera a que se confirme su pago.
      *
      * @param string $sessionId SessionID del navegador, o vacío
      * @param array $card Titular y documento
      */
     public function start(Order $order, string $sessionId, array $card): void
     {
+        $isPaid = $order->getState() !== Order::STATE_PAYMENT_REVIEW;
         $this->records->create([
             'order_id' => (int)$order->getId(),
             'reference' => $this->mapper->reference($order),
             'session_id' => $sessionId !== '' ? $sessionId : $this->uuid(),
             'has_fingerprint' => $sessionId !== '' ? 1 : 0,
-            'state' => self::QUEUED,
+            'state' => $isPaid ? self::QUEUED : self::WAITING,
             'next_run' => time(),
             'card' => array_filter($card) ? $this->encryptor->encrypt(json_encode($card)) : null,
         ]);
         // Se retiene ya: así ningún otro sistema prepara el pedido antes de la decisión.
-        $this->hold($order);
+        if ($isPaid) {
+            $this->hold($order);
+        }
     }
 
     /** Procesa los pedidos con una tarea pendiente. */
@@ -101,7 +116,13 @@ class Analysis
                 }
                 try {
                     $this->records->update($orderId, ['next_run' => time() + self::TASK_SECONDS]);
-                    $record['state'] === self::QUEUED ? $this->submit($record) : $this->poll($record);
+                    if ($record['state'] === self::WAITING) {
+                        $this->awaitPayment($record);
+                    } elseif ($record['state'] === self::QUEUED) {
+                        $this->submit($record);
+                    } else {
+                        $this->poll($record);
+                    }
                 } catch (\Throwable $e) {
                     // Un pedido con problemas no frena a los demás: se retoma en unos minutos.
                     $this->log->error((string)$record['reference'], $e->getMessage());
@@ -118,6 +139,9 @@ class Analysis
     public function sync(Order $order): string
     {
         $orderId = (int)$order->getId();
+        if ($order->getState() === Order::STATE_PAYMENT_REVIEW) {
+            return (string)__('El pago todavía no está confirmado. El pedido se enviará cuando se confirme.');
+        }
         if (!$this->records->find($orderId)) {
             $this->records->create([
                 'order_id' => $orderId,
@@ -161,7 +185,7 @@ class Analysis
     {
         $isReady = true;
         $found = $this->locked($orderId, 3, function (array $record) use ($code, $score, &$isReady): void {
-            if ($record['state'] === self::QUEUED) {
+            if (in_array($record['state'], [self::WAITING, self::QUEUED], true)) {
                 $isReady = false;
                 return;
             }
@@ -187,6 +211,27 @@ class Analysis
         } finally {
             $this->locks->unlock($name);
         }
+    }
+
+    /** Payway no respondió al cobrar: solo se analiza el pedido si después confirma el pago. */
+    private function awaitPayment(array $record): void
+    {
+        $orderId = (int)$record['order_id'];
+        if ($this->load($orderId)->getState() !== Order::STATE_PAYMENT_REVIEW) {
+            $fields = ['state' => self::QUEUED, 'attempt' => 0];
+            $this->records->update($orderId, $fields);
+            $this->submit($fields + $record); // Descarta los pedidos cancelados.
+            return;
+        }
+        $attempt = (int)$record['attempt'] + 1;
+        if ($attempt > self::MAX_WAITS) {
+            $this->fail($record, (string)__('El pago sigue sin confirmarse.'));
+            return;
+        }
+        $this->records->update($orderId, [
+            'attempt' => $attempt,
+            'next_run' => time() + ($attempt > self::FAST_WAITS ? 600 : 120),
+        ]);
     }
 
     private function submit(array $record): void
@@ -310,6 +355,7 @@ class Analysis
         $isOurs = $managed !== '' && $order->getStatus() === $managed;
         $isWaiting = $isFinal && $isOurs && $managed === self::STATUS_ANALYZING;
         $isNew = $code !== (string)$record['code'];
+        $isApplied = false;
 
         if ($isNew || $isWaiting || $isError) {
             $note = 'ClearSale: ' . Status::label($code) . " ($code).";
@@ -318,6 +364,7 @@ class Analysis
             }
             if ($isFinal && $managed !== '') {
                 if ($isOurs) {
+                    $isApplied = true;
                     $managed = $this->decide($order, Status::group($code) === Status::APPROVED);
                 } else {
                     $note .= ' ' . __('El estado no se cambió porque alguien lo modificó antes.');
@@ -336,6 +383,19 @@ class Analysis
             $fields['next_run'] = 0;
         }
         $this->records->update($orderId, $fields);
+        if ($isApplied) {
+            $this->announce($order, Status::group($code) === Status::APPROVED);
+        }
+    }
+
+    private function announce(Order $order, bool $isApproved): void
+    {
+        try {
+            $this->events->dispatch(self::EVENT_DECISION, ['order' => $order, 'is_approved' => $isApproved]);
+        } catch (\Throwable $e) {
+            // La decisión ya está guardada: un problema de otro módulo no la deshace.
+            $this->log->error((string)$order->getIncrementId(), 'aviso de la decisión. ' . $e->getMessage());
+        }
     }
 
     /** Libera o rechaza. Devuelve el estado en que quedó el pedido. */

@@ -5,7 +5,7 @@
         <column xsi:type="varchar" name="reference" nullable="true" length="50" comment="ID enviado a ClearSale"/>
         <column xsi:type="varchar" name="session_id" nullable="false" length="36" comment="SessionID del fingerprint"/>
         <column xsi:type="boolean" name="has_fingerprint" nullable="false" default="true" comment="El navegador entregó el SessionID"/>
-        <column xsi:type="varchar" name="state" nullable="false" length="10" comment="queued, sent, done, failed o skipped"/>
+        <column xsi:type="varchar" name="state" nullable="false" length="10" comment="waiting, queued, sent, done, failed o skipped"/>
         <column xsi:type="varchar" name="known" nullable="true" length="10" comment="tried o accepted: si ClearSale pudo recibirlo"/>
         <column xsi:type="varchar" name="code" nullable="true" length="10" comment="Estado de ClearSale"/>
         <column xsi:type="varchar" name="score" nullable="true" length="20" comment="Puntaje"/>

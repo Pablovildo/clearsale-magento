@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.2.0. Last updated: December 30, 2026.
+Documented version: 0.3.0. Last updated: December 30, 2026.
 
 ## 1. Summary
 
@@ -14,21 +14,31 @@ This is an independent project. It is not an official product of ClearSale, Payw
 
 ## 2. Scope
 
-- **Only payment method:** the Payway module for Magento, `Prisma_Decidir`, with code `decidir`. It also works with its promotions add-on, `Prisma_DecidirPromotions`.
+- **Only payment method:** Payway Argentina, with either of these two modules:
+  - **[Payway for Adobe Commerce](https://github.com/Pablovildo/payway-magento)**, code `csfm_payway`. This is the recommended one: it works with PHP 8.5 and can wait for the ClearSale decision before charging.
+  - **`Prisma_Decidir`**, code `decidir`, with or without its promotions add-on, `Prisma_DecidirPromotions`.
 - Orders paid with other methods are not sent.
 - The quality of the analysis depends on the data. The module sends card, buyer, product and device data. If an optional value is missing, it is left out; nothing is made up.
 
 ## 3. How it works
 
 1. **The customer browses.** The module loads the ClearSale scripts and creates a session identifier in the `csfm_sid` cookie.
-2. **The customer pays.** The Payway form sends the cardholder and their ID document, but the Payway module does not store them. This module keeps them in memory during that request.
+2. **The customer pays.** The Payway form sends the cardholder and their ID document. This module keeps them in memory during that request. With `csfm_payway`, it replaces them with the ones Payway confirms.
 3. **Payway charges.** If it declines the payment, Magento does not create the order and nothing is stored. If it approves, the order enters the analysis queue.
 4. **The order is held.** Outside passive mode, it moves right away to "En análisis de fraude" (under fraud analysis).
 5. **The order is sent.** The Magento cron does this, usually in under two minutes.
 6. **ClearSale decides.** The answer arrives by webhook. As a backup, the module asks after 5, 10, 15 and 30 minutes, then every hour for about seven days.
 7. **The module applies the decision** and adds a comment to the order.
 
-The analysis happens **after the charge**, because the Payway module charges and confirms in one step. If ClearSale rejects, the merchant decides whether to refund.
+### Before or after the charge
+
+| Charging mode | Approved | Rejected |
+|---|---|---|
+| `csfm_payway`, authorize and charge later | The card is charged | The authorization is voided and the order is canceled |
+| `csfm_payway`, charge at purchase | The order is released | It stays on hold. The merchant decides whether to refund |
+| `decidir` | The order is released | It stays on hold. The merchant decides whether to refund |
+
+If Payway did not answer when charging, `csfm_payway` leaves the order in "Payment Review". The analysis only starts once the payment is confirmed.
 
 ### Result for each ClearSale answer
 
@@ -45,7 +55,7 @@ The analysis happens **after the charge**, because the Payway module charges and
 - **Magento hold:** the module uses the `holded` state. While it lasts, the admin does not allow shipments, invoices or refunds. It can be released with the **Unhold** button.
 - **Passive mode:** on by default. It records decisions without changing any order.
 - **Manual changes:** if a person changes the status of a held order, the module does not override it.
-- **Refunds:** the module never refunds. To refund a rejected order, release it first with **Unhold**.
+- **Refunds:** the module never refunds a charged payment. To refund a rejected order, release it first with **Unhold**.
 - **ClearSale does not answer:** it retries after 1, 5, 15, 60, 180, 360 and 720 minutes, about 22 hours in total. If everything fails, the order stays on hold with a comment.
 - **Repeated orders:** if ClearSale already had the order because a submission was cut off, the module keeps asking for its status. If it belongs to another store, it warns that the prefix is missing.
 - **Errors:** a problem in the module does not interrupt the purchase. It is written to the log.
@@ -53,19 +63,19 @@ The analysis happens **after the charge**, because the Payway module charges and
 ## 4. Requirements
 
 - Adobe Commerce 2.4.9 with PHP 8.5. PHP 8.4 and Magento Open Source 2.4.9 are also accepted.
-- The `Prisma_Decidir` module, in a version compatible with PHP 8.5.
+- One of the two Payway modules listed in [section 2](#2-scope).
 - A working Magento cron.
 - A public site with HTTPS, to receive the webhook.
 - ClearSale `ApiKey`, `ClientID` and `ClientSecret`.
 
-### The Payway module and PHP 8.5
+### `Prisma_Decidir` and PHP 8.5
 
 **The public version of `Prisma_Decidir` (1.2.0) is not compatible with PHP 8.5.** This was checked by reading and analyzing its code, without running it in a store:
 
 - It declares only PHP 7.3 or 7.4, so Composer does not install it.
 - Even if copied by hand, PHP 8.5 raises deprecation notices in `Config.php`, `Info.php`, its promotions module and its SDK. Magento turns those notices into errors, and the payment method may fail.
 
-Before installing this module, ask Payway for a version for Adobe Commerce 2.4.9 with PHP 8.5. Check that it keeps the `decidir` code and the same payment data. If they change, `Observer/CaptureCard.php` and `Model/PaywayPayment.php` must be adapted.
+With PHP 8.5, use `csfm_payway`. If you prefer `Prisma_Decidir`, ask Payway for a compatible version and check that it keeps the `decidir` code and the same payment data. If they change, `Observer/CaptureCard.php` and `Model/PaywayPayment.php` must be adapted.
 
 ### Adobe Commerce specifics
 
@@ -192,17 +202,19 @@ Tests from December 30, 2026 with PHP 8.5 and the code of Magento Open Source 2.
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Order data, hold, decisions, retries, duplicates and webhook | 60 checks with Magento's classes and simulated answers, without a database |
+| Order data, hold, decisions, retries, duplicates and webhook | 72 checks with Magento's classes and simulated answers, without a database |
 | Login, submission and status check | Tested with the real ClearSale sandbox and a sample order, on Magento 2.4.8 and PHP 8.3 |
 | Fingerprint | Tested in a browser, with simulated ClearSale scripts |
 | Installed Adobe Commerce store: database, admin and cron | **Not tested** |
+| Real purchase with `csfm_payway` | **Not tested.** Both modules compile together and their integration was tested with simulated data |
 | Real purchase with `Prisma_Decidir` | **Not tested.** It was integrated by reading the code of version 1.2.0 |
 | Versions before 2.4.9 | Not supported |
 | Production | **Not tested** |
 
 ### Validation list
 
-- [ ] Payway provides a module compatible with Adobe Commerce 2.4.9 and PHP 8.5.
+- [ ] Installation together with one of the Payway modules.
+- [ ] With `csfm_payway` in authorize mode: an approval charges and a rejection voids.
 - [ ] Installation on a test store with Adobe Commerce 2.4.9 and PHP 8.5.
 - [ ] Approved Payway purchase: ClearSale receives BIN, last 4 digits, holder, DNI, expiry and installments.
 - [ ] Purchase with an installment promotion: the real number arrives.

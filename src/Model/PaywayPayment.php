@@ -6,7 +6,7 @@ namespace Csfm\ClearSale\Model;
 use Magento\Sales\Api\Data\OrderPaymentInterface;
 
 /**
- * Lee del pago lo que guardó el módulo Prisma_Decidir (Payway) y lo pasa al formato de ClearSale.
+ * Lee del pago lo que guardó Csfm_Payway o Prisma_Decidir y lo pasa al formato de ClearSale.
  */
 class PaywayPayment
 {
@@ -37,7 +37,7 @@ class PaywayPayment
             'QtyInstallments' => $this->installments($info),
             'CardBin' => substr($bin, 0, 6),
             'CardEndNumber' => substr($this->digits($info['last_four_digits'] ?? $payment->getCcLast4()), -4),
-            'CardType' => $this->cardType((int)($response['payment_method_id'] ?? $info['cc_type'] ?? 0), $bin),
+            'CardType' => $this->cardType((int)($response['payment_method_id'] ?? $info['payment_method_id'] ?? $info['cc_type'] ?? 0), $bin),
             'CardExpirationDate' => $this->expiration($info['cc_exp_month'] ?? '', $info['cc_exp_year'] ?? ''),
             'CardHolderName' => (string)($card['holder'] ?? ''),
             'Nsu' => (string)($info['ticket'] ?? $response['status_details']['ticket'] ?? ''),

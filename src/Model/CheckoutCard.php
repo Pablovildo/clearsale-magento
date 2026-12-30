@@ -14,11 +14,22 @@ class CheckoutCard
     /** @var array[] */
     private array $cards = [];
 
-    /** Solo lee los campos permitidos: nunca el número completo ni el código de seguridad. */
     public function remember(int $quoteId, array $data): void
     {
+        $this->cards[$quoteId] = $this->read($data);
+    }
+
+    /** Reemplaza los datos del formulario por los que confirmó Payway. Lo que Payway no informa se conserva. */
+    public function confirm(int $quoteId, array $data): void
+    {
+        $this->cards[$quoteId] = array_filter($this->read($data), 'strlen') + ($this->cards[$quoteId] ?? []);
+    }
+
+    /** Solo lee los campos permitidos: nunca el número completo ni el código de seguridad. */
+    private function read(array $data): array
+    {
         $holder = $this->text($data['card_holder_name'] ?? '');
-        $this->cards[$quoteId] = [
+        return [
             // Un número de tarjeta escrito por error como nombre no se guarda.
             'holder' => strlen((string)preg_replace('/\D/', '', $holder)) > 6 ? '' : $holder,
             'document' => substr((string)preg_replace('/[^0-9A-Za-z]/', '', $this->text($data['card_holder_doc_number'] ?? '')), 0, 20),

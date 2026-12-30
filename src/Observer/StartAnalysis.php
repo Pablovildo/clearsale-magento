@@ -58,9 +58,10 @@ class StartAnalysis implements ObserverInterface
         }
         $card = $this->card->take((int)$quote->getId());
         try {
-            $isPaid = in_array($order->getState(), [Order::STATE_PROCESSING, Order::STATE_COMPLETE], true);
-            if (!$isPaid
-                || $order->getPayment()->getMethod() !== Config::PAYMENT_METHOD
+            // En revisión de pago, Payway todavía no confirmó el cobro: el análisis espera.
+            $states = [Order::STATE_PROCESSING, Order::STATE_COMPLETE, Order::STATE_PAYMENT_REVIEW];
+            if (!in_array($order->getState(), $states, true)
+                || !in_array($order->getPayment()->getMethod(), Config::PAYMENT_METHODS, true)
                 || !$this->config->isReady((int)$order->getStoreId())
                 || $this->appState->getAreaCode() === Area::AREA_ADMINHTML
             ) {

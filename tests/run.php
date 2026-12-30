@@ -42,6 +42,7 @@ final class World
     public static array $locks = [];
     public static array $cookies = [];
     public static array $logs = [];
+    public static array $decisions = [];
     public static bool $breakSave = false;
     public static ?\Closure $during = null;
 }
@@ -176,6 +177,17 @@ class PlainEncryptor implements \Magento\Framework\Encryption\EncryptorInterface
     public function validateKey($key) { return true; }
 }
 
+/** Anota las decisiones que se avisan a otros módulos. */
+class RecordedEvents implements \Magento\Framework\Event\ManagerInterface
+{
+    public function dispatch($eventName, array $data = [])
+    {
+        if ($eventName === Analysis::EVENT_DECISION) {
+            World::$decisions[] = [(int)$data['order']->getId(), $data['is_approved'], record((int)$data['order']->getId())['state']];
+        }
+    }
+}
+
 class MemoryLogger extends \Psr\Log\AbstractLogger
 {
     public function log($level, $message, array $context = []): void { World::$logs[] = "$level $message"; }
@@ -298,6 +310,7 @@ $om->configure(['preferences' => [
     OrderFactory::class => TestOrderFactory::class,
     CurlFactory::class => FakeCurlFactory::class,
     LockManagerInterface::class => MemoryLocks::class,
+    \Magento\Framework\Event\ManagerInterface::class => RecordedEvents::class,
     \Magento\Framework\Stdlib\CookieManagerInterface::class => MemoryCookies::class,
     \Magento\Framework\App\CacheInterface::class => MemoryCache::class,
     \Magento\Framework\Encryption\EncryptorInterface::class => PlainEncryptor::class,
@@ -406,7 +419,7 @@ function webhook(array $body, string $key = 'clave-api'): int
 }
 function reset_world(array $config = []): void
 {
-    World::$records = World::$orders = World::$logs = World::$locks = [];
+    World::$records = World::$orders = World::$logs = World::$locks = World::$decisions = [];
     World::$breakSave = false;
     World::$during = null;
     World::$cookies = ['csfm_sid' => SESSION];
@@ -588,6 +601,62 @@ check('un error al retener no rompe la compra', record($id)['state'], 'queued');
 World::$breakSave = false;
 run('order/send', decision('NVO'));
 check('y se retiene al enviar', status($id), 'holded/csfm_analyzing');
+
+echo "Módulo Csfm_Payway\n";
+/** Arma un pedido como lo deja el módulo Csfm_Payway. */
+function payway_order(array $data = []): Order
+{
+    $order = order($data);
+    $order->getPayment()->setMethod('csfm_payway')->setLastTransId('000000900-1a2b3c4d')->setCcDebugResponseBody(null)->setAdditionalInformation([
+        'card' => 1, 'plan' => 13, 'state' => 'captured', 'payment_id' => '9000', 'reference' => '000000900-1a2b3c4d', 'payment_method_id' => 104,
+        'card_name' => 'Mastercard Crédito', 'installments' => 3, 'bin' => '529991', 'last_four_digits' => '1234', 'cc_exp_month' => '08', 'cc_exp_year' => '30', 'ticket' => '7297',
+    ]);
+    return $order;
+}
+reset_world();
+$id = buy(payway_order());
+run('order/send', decision('NVO'));
+$sent = end(World::$requests)[1]['Orders'][0];
+check('datos de la tarjeta', $sent['Payments'], [[
+    'Date' => '2026-12-30T18:00:00+00:00', 'Amount' => 12100.0, 'Type' => 1, 'QtyInstallments' => 3, 'CardBin' => '529991', 'CardEndNumber' => '1234',
+    'CardType' => 2, 'CardExpirationDate' => '08/2030', 'CardHolderName' => 'ANA PEREZ', 'Nsu' => '7297',
+]]);
+check('ID de Payway', array_column($sent['CustomFields'], 'Value', 'Name'), ['GATEWAY' => 'csfm_payway', 'TRANSACTION_ID' => '9000']);
+check('sin decisión no hay aviso', World::$decisions, []);
+webhook(['ID' => "AR-000000$id", 'Status' => 'APA']);
+webhook(['ID' => "AR-000000$id", 'Status' => 'APA']);
+check('avisa la aprobación una vez, con la decisión guardada', World::$decisions, [[$id, true, 'done']]);
+$id = buy(payway_order());
+World::$decisions = [];
+run('order/send', decision('RPA'));
+check('avisa el rechazo', World::$decisions, [[$id, false, 'done']]);
+$id = buy(payway_order());
+World::$orders[$id]->unhold();
+World::$decisions = [];
+run('order/send', decision('RPA'));
+check('liberado a mano: no avisa', World::$decisions, []);
+
+$quote = new TestQuote(77);
+$capture = static fn(array $card) => $om->get(CaptureCard::class)->execute(new Observer(['quote_id' => 77, 'card' => $card]));
+$om->get(CaptureCard::class)->execute(new Observer(['payment_model' => new TestQuotePayment($quote), 'data' => new DataObject(['additional_data' => CARD])]));
+$capture(['card_holder_name' => 'ANA M PEREZ', 'card_holder_doc_number' => '']);
+check('los datos confirmados reemplazan y los vacíos no borran', $om->get(\Csfm\ClearSale\Model\CheckoutCard::class)->take(77), ['holder' => 'ANA M PEREZ', 'document' => '30123456']);
+
+$id = buy(payway_order(['state' => 'payment_review', 'status' => 'payment_review']));
+run('order/send');
+check('pago sin confirmar: espera sin retener ni enviar', [record($id)['state'], status($id), World::$requests], ['waiting', 'payment_review/payment_review', []]);
+check('tampoco se envía a mano ni acepta decisiones', [strpos($om->get(Analysis::class)->sync(World::$orders[$id]), 'confirmado') !== false, webhook(['ID' => "AR-000000$id", 'Status' => 'APA'])], [true, 409]);
+World::$orders[$id]->setState('processing')->setStatus('processing');
+run('order/send', decision('NVO'));
+check('pago confirmado: se retiene y se envía con el titular', [record($id)['state'], status($id), end(World::$requests)[1]['Orders'][0]['Payments'][0]['CardHolderName'], end(World::$requests)[1]['Orders'][0]['SessionID'] !== ''], ['sent', 'holded/csfm_analyzing', 'ANA PEREZ', true]);
+$id = buy(payway_order(['state' => 'payment_review', 'status' => 'payment_review']));
+World::$orders[$id]->setState('canceled')->setStatus('canceled');
+run('order/send');
+check('pago inexistente: no se envía y se borra el titular', [record($id)['state'], record($id)['card'], in_array('order/send', array_column(World::$requests, 0), true)], ['skipped', null, false]);
+reset_world(['passive' => '1']);
+$id = buy(payway_order());
+run('order/send', decision('APA'));
+check('modo pasivo: no avisa', World::$decisions, []);
 
 echo $failures ? "$failures con error\n" : "Todo correcto\n";
 exit($failures ? 1 : 0);

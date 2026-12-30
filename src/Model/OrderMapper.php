@@ -74,9 +74,11 @@ class OrderMapper
         $document = $this->document($order, $billing, $card);
         // ClearSale responde error 500 si recibe un nombre que no conoce.
         $custom = [];
+        // Csfm_Payway guarda el ID de Payway aparte: si confirmó el pago más tarde, la transacción lleva su referencia.
+        $transactionId = $order->getPayment()->getAdditionalInformation('payment_id') ?: $order->getPayment()->getLastTransId();
         foreach ([
             'GATEWAY' => (string)$order->getPayment()->getMethod(),
-            'TRANSACTION_ID' => (string)$order->getPayment()->getLastTransId(),
+            'TRANSACTION_ID' => (string)$transactionId,
         ] as $name => $value) {
             if ($value !== '') {
                 $custom[] = ['Name' => $name, 'Value' => $value, 'Type' => 1];

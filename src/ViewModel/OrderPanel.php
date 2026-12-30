@@ -40,7 +40,8 @@ class OrderPanel implements ArgumentInterface
 
     public function isVisible(): bool
     {
-        return $this->orders->get($this->orderId())->getPayment()->getMethod() === Config::PAYMENT_METHOD;
+        $method = $this->orders->get($this->orderId())->getPayment()->getMethod();
+        return in_array($method, Config::PAYMENT_METHODS, true);
     }
 
     /** @return string[] Etiqueta => valor */
@@ -51,6 +52,7 @@ class OrderPanel implements ArgumentInterface
             return [(string)__('Análisis') => (string)__('Sin enviar')];
         }
         $states = [
+            Analysis::WAITING => __('Esperando la confirmación del pago'),
             Analysis::QUEUED => __('En cola'),
             Analysis::SENT => __('Esperando la decisión'),
             Analysis::DONE => __('Terminado'),
