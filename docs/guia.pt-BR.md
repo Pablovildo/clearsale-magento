@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · [English](guide.en.md) · **Português**
 
-Versão documentada: 0.3.0. Última atualização: 30 de dezembro de 2026.
+Versão documentada: 0.3.1. Última atualização: 30 de dezembro de 2026.
 
 ## 1. Resumo
 
@@ -38,7 +38,7 @@ Este módulo conecta uma loja **Adobe Commerce 2.4.9** (a versão comercial do M
 | `csfm_payway`, cobrar na compra | O pedido é liberado | Continua retido. A loja decide se reembolsa |
 | `decidir` | O pedido é liberado | Continua retido. A loja decide se reembolsa |
 
-Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Payment Review". A análise só começa quando o pagamento é confirmado.
+Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Payment Review". A análise só começa quando o pagamento é confirmado. Nesse momento o pedido fica retido. Se o pagamento for confirmado à mão com "Get Payment Update", a retenção pode levar até dez minutos: não envie o pedido antes disso.
 
 ### Resultado conforme a resposta da ClearSale
 
@@ -54,7 +54,7 @@ Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Paym
 
 - **Retenção do Magento:** é usado o estado `holded`. Enquanto dura, o painel não permite criar envios, faturas nem reembolsos. Pode ser liberado com o botão **Unhold**.
 - **Modo passivo:** vem ativado. Registra as decisões sem alterar nenhum pedido.
-- **Alterações manuais:** se uma pessoa muda o status de um pedido retido, o módulo não sobrescreve.
+- **Alterações manuais:** se uma pessoa muda o status de um pedido retido, o módulo não sobrescreve. Se o pagamento do `csfm_payway` continuar autorizado sem cobrança, um comentário avisa que é preciso cobrá-lo ou anulá-lo à mão.
 - **Reembolsos:** o módulo nunca reembolsa um pagamento cobrado. Para reembolsar um pedido recusado, primeiro é preciso liberá-lo com **Unhold**.
 - **A ClearSale não responde:** há novas tentativas após 1, 5, 15, 60, 180, 360 e 720 minutos, cerca de 22 horas no total. Se tudo falha, o pedido continua retido e fica um comentário.
 - **Pedidos repetidos:** se a ClearSale já tinha o pedido porque um envio foi interrompido, o módulo continua consultando seu status. Se é de outra loja, avisa que falta o prefixo.
@@ -202,7 +202,8 @@ Testes de 30 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 
 | Área | Estado |
 |---|---|
 | Compilação do Magento e arquivos XML | Correta |
-| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 72 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
+| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 75 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
+| Os dois módulos juntos: retenção, decisão, cobrança, anulação e falhas intermediárias | 69 verificações simuladas, feitas durante uma auditoria. Não estão no repositório |
 | Login, envio e consulta | Testado com o sandbox real da ClearSale e um pedido de exemplo, com Magento 2.4.8 e PHP 8.3 |
 | Fingerprint | Testado em navegador, com os scripts da ClearSale simulados |
 | Loja Adobe Commerce instalada: banco de dados, painel e cron | **Não testado** |

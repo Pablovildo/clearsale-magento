@@ -106,6 +106,17 @@ class Analysis
         }
     }
 
+    /** El pago que se esperaba ya está confirmado: retiene el pedido y lo deja listo para enviar. */
+    public function paymentConfirmed(int $orderId): void
+    {
+        $this->locked($orderId, 0, function (array $record) use ($orderId): void {
+            if ($record['state'] === self::WAITING) {
+                $this->records->update($orderId, ['state' => self::QUEUED, 'attempt' => 0, 'next_run' => time()]);
+                $this->hold($this->load($orderId));
+            }
+        });
+    }
+
     /** Procesa los pedidos con una tarea pendiente. */
     public function runDue(int $limit = 50): void
     {
@@ -368,6 +379,9 @@ class Analysis
                     $managed = $this->decide($order, Status::group($code) === Status::APPROVED);
                 } else {
                     $note .= ' ' . __('El estado no se cambió porque alguien lo modificó antes.');
+                    if ($order->getPayment()->getAdditionalInformation('state') === 'authorized') {
+                        $note .= ' ' . __('El pago está autorizado pero sin cobrar: cobra o anula a mano.');
+                    }
                 }
             }
             $this->save($order, $note);
@@ -384,7 +398,12 @@ class Analysis
         }
         $this->records->update($orderId, $fields);
         if ($isApplied) {
-            $this->announce($order, Status::group($code) === Status::APPROVED);
+            $isApproved = Status::group($code) === Status::APPROVED;
+            $this->announce($order, $isApproved);
+            if ($isApproved) {
+                // Cobrar puede completar el pedido. Con ese estado se reconoce un aviso de fraude posterior.
+                $this->records->update($orderId, ['managed_status' => $this->load($orderId)->getStatus()]);
+            }
         }
     }
 
@@ -414,6 +433,11 @@ class Analysis
     /** Retiene el pedido mientras no hay decisión. */
     private function hold(Order $order): void
     {
+        if ($order->getState() === Order::STATE_HOLDED && $order->getStatus() === self::STATUS_ANALYZING) {
+            // Un corte anterior retuvo el pedido sin llegar a anotarlo.
+            $this->records->update((int)$order->getId(), ['managed_status' => self::STATUS_ANALYZING]);
+            return;
+        }
         $canHold = in_array($order->getState(), [Order::STATE_NEW, Order::STATE_PROCESSING, Order::STATE_COMPLETE], true);
         if ($this->config->isPassive((int)$order->getStoreId()) || !$canHold) {
             return;

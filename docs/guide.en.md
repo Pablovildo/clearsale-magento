@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.3.0. Last updated: December 30, 2026.
+Documented version: 0.3.1. Last updated: December 30, 2026.
 
 ## 1. Summary
 
@@ -38,7 +38,7 @@ This is an independent project. It is not an official product of ClearSale, Payw
 | `csfm_payway`, charge at purchase | The order is released | It stays on hold. The merchant decides whether to refund |
 | `decidir` | The order is released | It stays on hold. The merchant decides whether to refund |
 
-If Payway did not answer when charging, `csfm_payway` leaves the order in "Payment Review". The analysis only starts once the payment is confirmed.
+If Payway did not answer when charging, `csfm_payway` leaves the order in "Payment Review". The analysis only starts once the payment is confirmed. At that moment the order is put on hold. If the payment is confirmed by hand with "Get Payment Update", the hold can take up to ten minutes: do not ship the order before then.
 
 ### Result for each ClearSale answer
 
@@ -54,7 +54,7 @@ If Payway did not answer when charging, `csfm_payway` leaves the order in "Payme
 
 - **Magento hold:** the module uses the `holded` state. While it lasts, the admin does not allow shipments, invoices or refunds. It can be released with the **Unhold** button.
 - **Passive mode:** on by default. It records decisions without changing any order.
-- **Manual changes:** if a person changes the status of a held order, the module does not override it.
+- **Manual changes:** if a person changes the status of a held order, the module does not override it. If the `csfm_payway` payment is still authorized but not charged, a comment says it must be charged or voided by hand.
 - **Refunds:** the module never refunds a charged payment. To refund a rejected order, release it first with **Unhold**.
 - **ClearSale does not answer:** it retries after 1, 5, 15, 60, 180, 360 and 720 minutes, about 22 hours in total. If everything fails, the order stays on hold with a comment.
 - **Repeated orders:** if ClearSale already had the order because a submission was cut off, the module keeps asking for its status. If it belongs to another store, it warns that the prefix is missing.
@@ -202,7 +202,8 @@ Tests from December 30, 2026 with PHP 8.5 and the code of Magento Open Source 2.
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Order data, hold, decisions, retries, duplicates and webhook | 72 checks with Magento's classes and simulated answers, without a database |
+| Order data, hold, decisions, retries, duplicates and webhook | 75 checks with Magento's classes and simulated answers, without a database |
+| Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
 | Login, submission and status check | Tested with the real ClearSale sandbox and a sample order, on Magento 2.4.8 and PHP 8.3 |
 | Fingerprint | Tested in a browser, with simulated ClearSale scripts |
 | Installed Adobe Commerce store: database, admin and cron | **Not tested** |
