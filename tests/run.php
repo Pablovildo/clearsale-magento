@@ -469,6 +469,10 @@ check('documento elegido en los ajustes', $sent['BillingData']['LegalDocument'],
 check('el documento no va a otra persona', isset($sent['ShippingData']['LegalDocument']), false);
 check('provincia escrita como texto y sin código postal', [$sent['ShippingData']['Address']['State'], $sent['ShippingData']['Address']['ZipCode']], ['X', '00000000']);
 check('IP real detrás de un proxy', $sent['IP'], '190.2.3.4');
+check('IP: la escrita por el comprador no vale', \Csfm\ClearSale\Model\BuyerIp::find('127.0.0.1', '200.45.10.20, 181.30.1.2'), '181.30.1.2');
+check('IP: conexión directa', \Csfm\ClearSale\Model\BuyerIp::find('181.30.1.2', '200.45.10.20'), '181.30.1.2');
+check('IP: detrás de Cloudflare', \Csfm\ClearSale\Model\BuyerIp::find('172.70.1.1', '200.45.10.20, 181.30.1.2'), '181.30.1.2');
+check('IP: detrás de Cloudflare, con IPv6', \Csfm\ClearSale\Model\BuyerIp::find('10.0.0.4', '2800:810:1::5, 2606:4700:10::1'), '2800:810:1::5');
 check('invitado', strpos($sent['BillingData']['ID'], 'guest-'), 0);
 check('tarjeta escrita como nombre: se descarta', (function () {
     reset_world();
@@ -552,10 +556,30 @@ check('el envío perdido había llegado', [record($id)['state'], record($id)['kn
 $id = buy(order());
 run('order/send', [400, ['Message' => 'Order already exists']]);
 check('duplicado de otra tienda: no toma su decisión', [record($id)['state'], strpos(notes($id), 'Prefijo') !== false], ['failed', true]);
+check('aviso sobre un pedido de otra tienda', [webhook(['ID' => "AR-000000$id", 'Status' => 'APA']), status($id)], [409, 'holded/csfm_analyzing']);
 World::$config['reference_prefix'] = 'AR2-';
 World::$responses['order/send'] = [decision('NVO')];
 $om->get(Analysis::class)->sync(World::$orders[$id]);
 check('corregir el prefijo y reenviar', [record($id)['state'], record($id)['reference']], ['sent', "AR2-000000$id"]);
+
+$id = buy(order());
+World::$config['client_id'] = 'cuenta-sin-token';
+$logins = World::$responses['auth/login'];
+World::$responses['auth/login'] = [[500, []]];
+run('order/send');
+World::$responses['auth/login'] = $logins;
+check('sin login no hubo envío', [record($id)['state'], record($id)['known']], ['queued', null]);
+run('order/send', [429, []]);
+check('envío no aceptado', [record($id)['state'], record($id)['known']], ['queued', null]);
+run('order/send', [400, ['Message' => 'Order already exists']]);
+check('por eso un duplicado es de otra tienda', record($id)['state'], 'failed');
+
+$id = buy(order());
+run('order/send', decision('ERR'));
+check('tras un error de ClearSale, su aviso sí vale', [webhook(['ID' => "AR2-000000$id", 'Status' => 'APA']), status($id)], [200, 'processing/processing']);
+$id = buy(order());
+run('order/send', decision('ESTADO-DESCONOCIDO'));
+check('estado desconocido y largo: entra en la columna', [record($id)['state'], record($id)['code']], ['sent', 'ESTADO-DES']);
 
 $id = buy(order());
 run('order/send', [400, ['ModelState' => ['Email' => ['ana@example.com no es válido']]]]);
@@ -601,6 +625,19 @@ check('un error al retener no rompe la compra', record($id)['state'], 'queued');
 World::$breakSave = false;
 run('order/send', decision('NVO'));
 check('y se retiene al enviar', status($id), 'holded/csfm_analyzing');
+
+class BrokenRecords extends MemoryRecords
+{
+    public function create(array $record): void { throw new \RuntimeException('sin conexión'); }
+}
+$order = order();
+$om->create(StartAnalysis::class, ['analysis' => $om->create(Analysis::class, ['records' => new BrokenRecords()])])
+    ->execute(new Observer(['order' => $order, 'quote' => new TestQuote(1)]));
+$id = (int)$order->getId();
+check('no se pudo encolar: queda retenido y avisa', [record($id), status($id), strpos(notes($id), 'no entró en la cola') !== false], [null, 'holded/csfm_analyzing', true]);
+World::$responses['order/send'] = [decision('APA')];
+$om->get(Analysis::class)->sync(World::$orders[$id]);
+check('y se puede enviar a mano', status($id), 'processing/processing');
 
 echo "Módulo Csfm_Payway\n";
 /** Arma un pedido como lo deja el módulo Csfm_Payway. */
@@ -653,6 +690,14 @@ $id = buy(payway_order(['state' => 'payment_review', 'status' => 'payment_review
 World::$orders[$id]->setState('processing')->setStatus('processing');
 $om->get(\Csfm\ClearSale\Observer\PaymentConfirmed::class)->execute(new Observer(['order' => World::$orders[$id]]));
 check('aviso de pago confirmado: retiene sin esperar al cron', [record($id)['state'], status($id)], ['queued', 'holded/csfm_analyzing']);
+run('order/send', decision('NVO'));
+$id = buy(payway_order(['state' => 'payment_review', 'status' => 'payment_review']));
+World::$records[$id]['attempt'] = 600;
+run('order/send');
+check('espera agotada', record($id)['state'], 'failed');
+World::$orders[$id]->setState('processing')->setStatus('processing');
+$om->get(\Csfm\ClearSale\Observer\PaymentConfirmed::class)->execute(new Observer(['order' => World::$orders[$id]]));
+check('pago confirmado después: se retiene y se envía', [record($id)['state'], status($id)], ['queued', 'holded/csfm_analyzing']);
 run('order/send', decision('NVO'));
 $id = buy(payway_order(['state' => 'payment_review', 'status' => 'payment_review']));
 World::$orders[$id]->setState('canceled')->setStatus('canceled');

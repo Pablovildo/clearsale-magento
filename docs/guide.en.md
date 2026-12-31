@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.3.1. Last updated: December 30, 2026.
+Documented version: 0.3.2. Last updated: December 31, 2026.
 
 ## 1. Summary
 
@@ -25,9 +25,9 @@ This is an independent project. It is not an official product of ClearSale, Payw
 1. **The customer browses.** The module loads the ClearSale scripts and creates a session identifier in the `csfm_sid` cookie.
 2. **The customer pays.** The Payway form sends the cardholder and their ID document. This module keeps them in memory during that request. With `csfm_payway`, it replaces them with the ones Payway confirms.
 3. **Payway charges.** If it declines the payment, Magento does not create the order and nothing is stored. If it approves, the order enters the analysis queue.
-4. **The order is held.** Outside passive mode, it moves right away to "En análisis de fraude" (under fraud analysis).
+4. **The order is held.** Outside passive mode, it moves right away to "En revisión" (under review).
 5. **The order is sent.** The Magento cron does this, usually in under two minutes.
-6. **ClearSale decides.** The answer arrives by webhook. As a backup, the module asks after 5, 10, 15 and 30 minutes, then every hour for about seven days.
+6. **ClearSale decides.** The answer arrives by webhook. As a backup, the module asks after 5, 15, 30 and 60 minutes, then every hour for about seven days.
 7. **The module applies the decision** and adds a comment to the order.
 
 ### Before or after the charge
@@ -46,7 +46,7 @@ If Payway did not answer when charging, `csfm_payway` leaves the order in "Payme
 |---|---|---|
 | `NVO`, `AMA`, `APG` | Under analysis, or approved in the first stage and waiting for payment | Stays on hold |
 | `APA`, `APM` | Approved | Returns to its previous status |
-| `RPM`, `RPA`, `RPP`, `SUS`, `FRD` | Rejected | Stays on hold, as "Rechazado por fraude" (rejected for fraud) |
+| `RPM`, `RPA`, `RPP`, `SUS`, `FRD` | Rejected | Stays on hold, as "No aprobado" (not approved) |
 | `CAN` | The customer asked to cancel | Same as a rejection |
 | `ERR` | Integration error | Stays on hold and needs review |
 
@@ -57,8 +57,8 @@ If Payway did not answer when charging, `csfm_payway` leaves the order in "Payme
 - **Manual changes:** if a person changes the status of a held order, the module does not override it. If the `csfm_payway` payment is still authorized but not charged, a comment says it must be charged or voided by hand.
 - **Refunds:** the module never refunds a charged payment. To refund a rejected order, release it first with **Unhold**.
 - **ClearSale does not answer:** it retries after 1, 5, 15, 60, 180, 360 and 720 minutes, about 22 hours in total. If everything fails, the order stays on hold with a comment.
-- **Repeated orders:** if ClearSale already had the order because a submission was cut off, the module keeps asking for its status. If it belongs to another store, it warns that the prefix is missing.
-- **Errors:** a problem in the module does not interrupt the purchase. It is written to the log.
+- **Repeated orders:** if ClearSale already had the order because a submission was cut off, the module keeps asking for its status. If it belongs to another store, it warns that the prefix is missing and does not accept decisions for it.
+- **Errors:** a problem in the module does not interrupt the purchase. It is written to the log. If the order could not enter the queue, it is held and a comment says so.
 
 ## 4. Requirements
 
@@ -145,7 +145,7 @@ clearsale-apikey: THE_ACCOUNT_API_KEY
 | 400 | The `ID` is missing or the status is not valid |
 | 401 | The key is missing or wrong |
 | 404 | The order does not exist, was not analyzed or belongs to another account |
-| 409 | The order is still being sent |
+| 409 | The order is still being sent, or this store did not send it |
 
 If there is a firewall or a CDN, allow that path and do not cache it.
 
@@ -167,7 +167,7 @@ Important details:
 - **Document:** it goes with the billing data. In the shipping data, only if the same person receives the order.
 - **State and postal code:** ClearSale requires them. If missing, `XX` and `00000000` are sent.
 - **Argentine phones:** the prefixes 54, 9, 0 and 15 are removed and the area code is separated. Four-digit area codes stay with the number, because ClearSale accepts three.
-- **IP:** if Magento stored an internal address, the one reported by the proxy is used.
+- **IP:** the address seen by the server or by the last proxy is used, not one the buyer can write. Cloudflare is recognized automatically. With another CDN, configure the server to receive the real IP.
 - **Card type:** debit is also reported as a card. ClearSale still has to confirm whether it prefers another type.
 
 ### Privacy and security
@@ -193,16 +193,16 @@ Every order paid with Payway shows a **ClearSale** block with the analysis, the 
 | The decision does not arrive | The webhook URL and key. The periodic check should still bring it |
 | Cardholder and DNI are missing | The purchase used GraphQL or a checkout that does not send them, or seven days passed without a submission |
 
-**Before disabling the module**, resolve the orders under "En análisis de fraude". Disabling it stops submissions and checks. Held orders can still be released with **Unhold**.
+**Before disabling the module**, resolve the orders under "En revisión". Disabling it stops submissions and checks. Held orders can still be released with **Unhold**.
 
 ## 9. What is tested and what is missing
 
-Tests from December 30, 2026 with PHP 8.5 and the code of Magento Open Source 2.4.9, the base of Adobe Commerce. Adobe Commerce's own code requires a license and could not be used.
+Tests from December 30 and 31, 2026 with PHP 8.5 and the code of Magento Open Source 2.4.9, the base of Adobe Commerce. Adobe Commerce's own code requires a license and could not be used.
 
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Order data, hold, decisions, retries, duplicates and webhook | 75 checks with Magento's classes and simulated answers, without a database |
+| Order data, hold, decisions, retries, duplicates and webhook | 89 checks with Magento's classes and simulated answers, without a database |
 | Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
 | Login, submission and status check | Tested with the real ClearSale sandbox and a sample order, on Magento 2.4.8 and PHP 8.3 |
 | Fingerprint | Tested in a browser, with simulated ClearSale scripts |
@@ -221,7 +221,7 @@ Tests from December 30, 2026 with PHP 8.5 and the code of Magento Open Source 2.
 - [ ] Purchase with an installment promotion: the real number arrives.
 - [ ] Declined payment: the order is neither created nor sent.
 - [ ] The fingerprint reaches ClearSale with the same `SessionID` as the order.
-- [ ] A held order is released on approval and becomes "Rechazado por fraude" on rejection.
+- [ ] A held order is released on approval and becomes "No aprobado" on rejection.
 - [ ] ClearSale sends the webhook to a public site and the order changes status.
 - [ ] The merchant's ERP or shipping system respects held orders.
 - [ ] ClearSale confirms the production server: `integration.clear.sale` or `integration.clearsale.com.br`.

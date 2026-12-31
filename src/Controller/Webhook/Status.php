@@ -71,7 +71,7 @@ class Status implements HttpPostActionInterface, CsrfAwareActionInterface
         $score = is_scalar($score) ? mb_substr(strip_tags((string)$score), 0, 20) : '';
         if (!$this->analysis->receive((int)$record['order_id'], $code, $score)) {
             // Todavía se procesa el envío: la consulta periódica recogerá la decisión.
-            return $this->reply(409, 'Pedido en proceso de envío.');
+            return $this->reply(409, 'Pedido en proceso de envío, o no enviado por esta tienda.');
         }
         return $this->reply(200, 'ok');
     }

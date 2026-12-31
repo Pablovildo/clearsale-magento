@@ -91,7 +91,7 @@ class Analysis
     public function start(Order $order, string $sessionId, array $card): void
     {
         $isPaid = $order->getState() !== Order::STATE_PAYMENT_REVIEW;
-        $this->records->create([
+        $record = [
             'order_id' => (int)$order->getId(),
             'reference' => $this->mapper->reference($order),
             'session_id' => $sessionId !== '' ? $sessionId : $this->uuid(),
@@ -99,18 +99,36 @@ class Analysis
             'state' => $isPaid ? self::QUEUED : self::WAITING,
             'next_run' => time(),
             'card' => array_filter($card) ? $this->encryptor->encrypt(json_encode($card)) : null,
-        ]);
+        ];
+        try {
+            $this->records->create($record);
+        } catch (\Throwable $e) {
+            $this->warnUnrecorded($order, $isPaid);
+            throw $e;
+        }
         // Se retiene ya: así ningún otro sistema prepara el pedido antes de la decisión.
         if ($isPaid) {
             $this->hold($order);
         }
     }
 
+    /** Sin fila no hay tarea que lo envíe: el comercio se entera por el pedido. */
+    private function warnUnrecorded(Order $order, bool $isPaid): void
+    {
+        if ($isPaid && !$this->config->isPassive((int)$order->getStoreId())) {
+            $this->setHeld($order, self::STATUS_ANALYZING);
+        }
+        $this->save($order, (string)__(
+            'ClearSale: el pedido no entró en la cola de análisis. Cuando el pago esté confirmado, usa "Enviar a ClearSale o actualizar".'
+        ));
+    }
+
     /** El pago que se esperaba ya está confirmado: retiene el pedido y lo deja listo para enviar. */
     public function paymentConfirmed(int $orderId): void
     {
         $this->locked($orderId, 0, function (array $record) use ($orderId): void {
-            if ($record['state'] === self::WAITING) {
+            // También si la espera ya se había agotado sin enviar nada.
+            if ($record['state'] === self::WAITING || ($record['state'] === self::FAILED && !$record['known'])) {
                 $this->records->update($orderId, ['state' => self::QUEUED, 'attempt' => 0, 'next_run' => time()]);
                 $this->hold($this->load($orderId));
             }
@@ -191,12 +209,15 @@ class Analysis
         return 'ClearSale: ' . Status::label((string)$record['code']) . ' (' . $record['code'] . ').';
     }
 
-    /** Decisión recibida por el webhook. Devuelve false si el pedido está en uso. */
+    /** Decisión recibida por el webhook. Devuelve false si el pedido está en uso o esta tienda no lo envió. */
     public function receive(int $orderId, string $code, string $score): bool
     {
         $isReady = true;
         $found = $this->locked($orderId, 3, function (array $record) use ($code, $score, &$isReady): void {
-            if (in_array($record['state'], [self::WAITING, self::QUEUED], true)) {
+            // Un aviso solo vale si este pedido lo envió esta tienda: otra puede usar la misma cuenta y los mismos números.
+            $isSent = in_array($record['state'], [self::SENT, self::DONE], true)
+                || ($record['state'] === self::FAILED && $record['known'] === self::ACCEPTED);
+            if (!$isSent) {
                 $isReady = false;
                 return;
             }
@@ -263,6 +284,7 @@ class Analysis
                 $this->hold($order);
             }
             $data = $this->mapper->map($order, $record, $this->card($record));
+            $this->client->token($storeId); // Si las credenciales fallan, ClearSale todavía no recibió nada.
             // Se anota antes de enviar: si el proceso se corta, el próximo "ya existe" es de este pedido.
             if ($isFirst) {
                 $this->records->update($orderId, ['known' => self::TRIED]);
@@ -272,9 +294,11 @@ class Analysis
             $error = $e;
         }
 
+        if ($isFirst && $error instanceof ApiException && $error->isRefused()) {
+            $this->records->update($orderId, ['known' => null]);
+        }
         if ($error instanceof ApiException && $error->isDuplicate()) {
             if ($isFirst) {
-                $this->records->update($orderId, ['known' => null]);
                 $this->fail($record, (string)__(
                     'ClearSale ya tiene un pedido con el ID %1 que esta tienda no envió. Define un "Prefijo del pedido" en los ajustes.',
                     $record['reference']
@@ -355,6 +379,7 @@ class Analysis
     private function apply(array $record, string $code, string $score): void
     {
         $orderId = (int)$record['order_id'];
+        $code = mb_substr($code, 0, 10); // Lo que admite la columna.
         $isFinal = Status::isFinal($code);
         $isError = Status::group($code) === Status::ERROR;
         if ($record['state'] === self::DONE && !$isFinal) {

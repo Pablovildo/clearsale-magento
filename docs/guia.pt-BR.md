@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · [English](guide.en.md) · **Português**
 
-Versão documentada: 0.3.1. Última atualização: 30 de dezembro de 2026.
+Versão documentada: 0.3.2. Última atualização: 31 de dezembro de 2026.
 
 ## 1. Resumo
 
@@ -25,9 +25,9 @@ Este módulo conecta uma loja **Adobe Commerce 2.4.9** (a versão comercial do M
 1. **O cliente navega.** O módulo carrega os scripts da ClearSale e cria um identificador de sessão no cookie `csfm_sid`.
 2. **O cliente paga.** O formulário da Payway envia o titular e seu documento. Este módulo os mantém em memória durante essa requisição. Com `csfm_payway`, são substituídos pelos que a Payway confirma.
 3. **A Payway cobra.** Se recusa o pagamento, o Magento não cria o pedido e nada é guardado. Se aprova, o pedido entra na fila de análise.
-4. **O pedido é retido.** Fora do modo passivo, passa imediatamente para "En análisis de fraude" (em análise de fraude).
+4. **O pedido é retido.** Fora do modo passivo, passa imediatamente para "En revisión" (em revisão).
 5. **O pedido é enviado.** O cron do Magento faz isso, normalmente em menos de dois minutos.
-6. **A ClearSale decide.** A resposta chega por webhook. Como reserva, o módulo consulta após 5, 10, 15 e 30 minutos, e depois a cada hora durante cerca de sete dias.
+6. **A ClearSale decide.** A resposta chega por webhook. Como reserva, o módulo consulta após 5, 15, 30 e 60 minutos, e depois a cada hora durante cerca de sete dias.
 7. **O módulo aplica a decisão** e adiciona um comentário ao pedido.
 
 ### Antes ou depois da cobrança
@@ -46,7 +46,7 @@ Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Paym
 |---|---|---|
 | `NVO`, `AMA`, `APG` | Em análise, ou aprovado na primeira etapa e aguardando o pagamento | Continua retido |
 | `APA`, `APM` | Aprovado | Volta ao status anterior |
-| `RPM`, `RPA`, `RPP`, `SUS`, `FRD` | Recusado | Continua retido, como "Rechazado por fraude" (recusado por fraude) |
+| `RPM`, `RPA`, `RPP`, `SUS`, `FRD` | Recusado | Continua retido, como "No aprobado" (não aprovado) |
 | `CAN` | O cliente pediu o cancelamento | Igual a uma recusa |
 | `ERR` | Erro de integração | Continua retido e precisa de revisão |
 
@@ -57,8 +57,8 @@ Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Paym
 - **Alterações manuais:** se uma pessoa muda o status de um pedido retido, o módulo não sobrescreve. Se o pagamento do `csfm_payway` continuar autorizado sem cobrança, um comentário avisa que é preciso cobrá-lo ou anulá-lo à mão.
 - **Reembolsos:** o módulo nunca reembolsa um pagamento cobrado. Para reembolsar um pedido recusado, primeiro é preciso liberá-lo com **Unhold**.
 - **A ClearSale não responde:** há novas tentativas após 1, 5, 15, 60, 180, 360 e 720 minutos, cerca de 22 horas no total. Se tudo falha, o pedido continua retido e fica um comentário.
-- **Pedidos repetidos:** se a ClearSale já tinha o pedido porque um envio foi interrompido, o módulo continua consultando seu status. Se é de outra loja, avisa que falta o prefixo.
-- **Erros:** um problema do módulo não interrompe a compra. Fica no registro.
+- **Pedidos repetidos:** se a ClearSale já tinha o pedido porque um envio foi interrompido, o módulo continua consultando seu status. Se é de outra loja, avisa que falta o prefixo e não aceita decisões sobre ele.
+- **Erros:** um problema do módulo não interrompe a compra. Fica no registro. Se o pedido não pôde entrar na fila, ele é retido e um comentário avisa.
 
 ## 4. Requisitos
 
@@ -145,7 +145,7 @@ clearsale-apikey: A_API_KEY_DA_CONTA
 | 400 | Falta o `ID` ou o status não é válido |
 | 401 | A chave falta ou está incorreta |
 | 404 | O pedido não existe, não foi analisado ou é de outra conta |
-| 409 | O pedido ainda está sendo enviado |
+| 409 | O pedido ainda está sendo enviado, ou esta loja não o enviou |
 
 Se houver um firewall ou uma CDN, libere essa rota e não a guarde em cache.
 
@@ -167,7 +167,7 @@ Detalhes importantes:
 - **Documento:** vai com os dados de cobrança. Nos de entrega, somente se a mesma pessoa recebe.
 - **Província e CEP:** são obrigatórios para a ClearSale. Se faltam, são enviados `XX` e `00000000`.
 - **Telefones argentinos:** são removidos os prefixos 54, 9, 0 e 15, e o código de área é separado. Os de quatro dígitos vão junto com o número, porque a ClearSale aceita três.
-- **IP:** se o Magento guardou um endereço interno, é usado o informado pelo proxy.
+- **IP:** é usado o endereço visto pelo servidor ou pelo último proxy, não o que o comprador pode escrever. A Cloudflare é reconhecida automaticamente. Com outra CDN, configure o servidor para receber o IP real.
 - **Tipo de cartão:** o débito também é informado como cartão. Falta confirmar com a ClearSale se prefere outro tipo.
 
 ### Privacidade e segurança
@@ -193,16 +193,16 @@ Cada pedido pago com a Payway mostra um bloco **ClearSale** com a análise, a de
 | A decisão não chega | A URL e a chave do webhook. A consulta periódica deveria trazê-la mesmo assim |
 | Faltam titular e DNI | A compra foi feita por GraphQL ou com um checkout que não os envia, ou passaram sete dias sem envio |
 
-**Antes de desativar o módulo**, resolva os pedidos em "En análisis de fraude". Ao desativá-lo, param os envios e as consultas. Os pedidos retidos ainda podem ser liberados com **Unhold**.
+**Antes de desativar o módulo**, resolva os pedidos em "En revisión". Ao desativá-lo, param os envios e as consultas. Os pedidos retidos ainda podem ser liberados com **Unhold**.
 
 ## 9. O que foi testado e o que falta
 
-Testes de 30 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 2.4.9, a base do Adobe Commerce. O código próprio do Adobe Commerce exige licença e não pôde ser usado.
+Testes de 30 e 31 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 2.4.9, a base do Adobe Commerce. O código próprio do Adobe Commerce exige licença e não pôde ser usado.
 
 | Área | Estado |
 |---|---|
 | Compilação do Magento e arquivos XML | Correta |
-| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 75 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
+| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 89 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
 | Os dois módulos juntos: retenção, decisão, cobrança, anulação e falhas intermediárias | 69 verificações simuladas, feitas durante uma auditoria. Não estão no repositório |
 | Login, envio e consulta | Testado com o sandbox real da ClearSale e um pedido de exemplo, com Magento 2.4.8 e PHP 8.3 |
 | Fingerprint | Testado em navegador, com os scripts da ClearSale simulados |
@@ -221,7 +221,7 @@ Testes de 30 de dezembro de 2026 com PHP 8.5 e o código do Magento Open Source 
 - [ ] Compra com uma promoção parcelada: chega a quantidade real.
 - [ ] Pagamento recusado: o pedido não é criado nem enviado.
 - [ ] O fingerprint chega à ClearSale com o mesmo `SessionID` do pedido.
-- [ ] O pedido retido é liberado ao aprovar e fica "Rechazado por fraude" ao recusar.
+- [ ] O pedido retido é liberado ao aprovar e fica "No aprobado" ao recusar.
 - [ ] A ClearSale envia o webhook a um site público e o pedido muda de status.
 - [ ] O sistema de gestão ou de envios da loja respeita os pedidos retidos.
 - [ ] A ClearSale confirma o servidor de produção: `integration.clear.sale` ou `integration.clearsale.com.br`.

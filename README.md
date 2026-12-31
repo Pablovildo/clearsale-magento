@@ -4,7 +4,7 @@
 
 Módulo para Adobe Commerce 2.4.9 (Magento) que envía a ClearSale los pedidos cobrados con **Payway Argentina** y aplica su decisión en la tienda. Es un proyecto independiente, no un producto oficial de ClearSale, Payway ni Adobe.
 
-**Estado: 0.3.1, en desarrollo.** Compila y pasa sus pruebas en memoria con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce. El sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda Adobe Commerce instalada: no usar en producción.
+**Estado: 0.3.2, en desarrollo.** Compila y pasa sus pruebas en memoria con PHP 8.5 y Magento Open Source 2.4.9, la base de Adobe Commerce. El sandbox de ClearSale acepta sus pedidos. Falta probarlo en una tienda Adobe Commerce instalada: no usar en producción.
 
 **Módulo de Payway recomendado:** [Payway para Adobe Commerce](https://github.com/Pablovildo/payway-magento), que funciona con PHP 8.5. También reconoce `Prisma_Decidir`, pero su versión pública (1.2.0) [no es compatible con PHP 8.5](docs/guia.es.md#prisma_decidir-y-php-85).
 

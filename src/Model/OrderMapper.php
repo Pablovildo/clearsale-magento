@@ -96,7 +96,7 @@ class OrderMapper
                 4
             ),
             'Currency' => (string)$order->getBaseCurrencyCode(),
-            'IP' => $this->ip($order),
+            'IP' => BuyerIp::find((string)$order->getRemoteIp(), (string)$order->getXForwardedFor()),
             'Origin' => 'Website',
             'Obs' => 'Magento #' . $order->getIncrementId(),
             'Payments' => [$this->payment->map($order->getPayment(), $card, $date)],
@@ -218,20 +218,5 @@ class OrderMapper
         }
         $code = (string)preg_replace('/^' . preg_quote($country, '/') . '-/i', '', $code);
         return $code !== '' ? $code : ($region !== '' ? $region : self::NO_STATE);
-    }
-
-    /** Detrás de un proxy, Magento puede guardar la IP interna: ahí vale la que informó el proxy. */
-    private function ip(Order $order): string
-    {
-        $public = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE;
-        $ip = (string)$order->getRemoteIp();
-        if (!filter_var($ip, FILTER_VALIDATE_IP, $public)) {
-            foreach (explode(',', (string)$order->getXForwardedFor()) as $candidate) {
-                if (filter_var(trim($candidate), FILTER_VALIDATE_IP, $public)) {
-                    return trim($candidate);
-                }
-            }
-        }
-        return $ip;
     }
 }
