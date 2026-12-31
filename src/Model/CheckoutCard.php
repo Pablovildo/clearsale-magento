@@ -36,9 +36,15 @@ class CheckoutCard
         ];
     }
 
+    public function get(int $quoteId): array
+    {
+        return $this->cards[$quoteId] ?? [];
+    }
+
+    /** Lee los datos y los olvida. */
     public function take(int $quoteId): array
     {
-        $card = $this->cards[$quoteId] ?? [];
+        $card = $this->get($quoteId);
         unset($this->cards[$quoteId]);
         return $card;
     }

@@ -44,6 +44,8 @@ final class World
     public static array $logs = [];
     public static array $decisions = [];
     public static bool $breakSave = false;
+    public static bool $dieAfterSave = false;
+    public static ?\Closure $listener = null;
     public static ?\Closure $during = null;
 }
 
@@ -79,7 +81,12 @@ class MemoryRecords extends Records
 
 class MemoryOrders extends \Magento\Sales\Model\ResourceModel\Order
 {
+    public static array $snapshots = [];
+    public function beginTransaction() { self::$snapshots[] = [World::$records, World::$orders]; return $this; }
+    public function commit() { array_pop(self::$snapshots); return $this; }
+    public function rollBack() { [World::$records, World::$orders] = array_pop(self::$snapshots); return $this; }
     public function __construct() {}
+    public function getConnection() { return new class { public function getTransactionLevel() { return count(MemoryOrders::$snapshots); } }; }
     public function getIdFieldName() { return 'entity_id'; }
     public function save(\Magento\Framework\Model\AbstractModel $order)
     {
@@ -87,6 +94,10 @@ class MemoryOrders extends \Magento\Sales\Model\ResourceModel\Order
             throw new \RuntimeException('base de datos caída');
         }
         World::$orders[$order->getId()] = $order;
+        if (World::$dieAfterSave) {
+            World::$dieAfterSave = false;
+            throw new \RuntimeException('proceso cortado');
+        }
         return $this;
     }
     public function load(\Magento\Framework\Model\AbstractModel $order, $value, $field = null)
@@ -183,6 +194,9 @@ class RecordedEvents implements \Magento\Framework\Event\ManagerInterface
     public function dispatch($eventName, array $data = [])
     {
         if ($eventName === Analysis::EVENT_DECISION) {
+            if (World::$listener) {
+                (World::$listener)();
+            }
             World::$decisions[] = [(int)$data['order']->getId(), $data['is_approved'], record((int)$data['order']->getId())['state']];
         }
     }
@@ -388,6 +402,14 @@ function notes(int $id): string
 {
     return implode(' # ', array_map(static fn($h) => $h->getComment(), World::$orders[$id]->getStatusHistories()));
 }
+/** El mismo pedido por los tres eventos de una compra. */
+function dispatch(string $event, Order $order, ?TestQuote $quote = null): void
+{
+    global $om;
+    $om->get(StartAnalysis::class)->execute(new Observer(
+        ['event' => new \Magento\Framework\Event(['name' => $event]), 'order' => $order, 'quote' => $quote]
+    ));
+}
 /** Prepara respuestas y corre la tarea programada, como si ya fuera la hora. */
 function run(string $path, array ...$responses): void
 {
@@ -420,7 +442,8 @@ function webhook(array $body, string $key = 'clave-api'): int
 function reset_world(array $config = []): void
 {
     World::$records = World::$orders = World::$logs = World::$locks = World::$decisions = [];
-    World::$breakSave = false;
+    World::$breakSave = World::$dieAfterSave = false;
+    World::$listener = null;
     World::$during = null;
     World::$cookies = ['csfm_sid' => SESSION];
     World::$config = $config + [
@@ -529,6 +552,100 @@ check('si no se pudo guardar el pedido, la decisión no se pierde', record($id)[
 run('order/get', decision('APA'));
 check('consulta: aprobado', [status($id), record($id)['state']], ['processing/processing', 'done']);
 
+echo "Procesos cortados\n";
+reset_world();
+$order = order(['quote_id' => 7001]);
+$id = (int)$order->getId();
+dispatch('sales_order_save_after', $order);
+check('guardar un pedido que no viene de una compra no lo anota', record($id), null);
+$quote = new TestQuote(7001);
+$om->get(CaptureCard::class)->execute(new Observer(['payment_model' => new TestQuotePayment($quote), 'data' => new DataObject(['additional_data' => CARD])]));
+dispatch('sales_model_service_quote_submit_before', $order, $quote);
+dispatch('sales_order_save_after', $order);
+check('queda en la cola con el mismo guardado del pedido', [record($id)['state'], record($id)['session_id'], record($id)['next_run'] > time() + 200, status($id)], ['queued', SESSION, true, 'processing/processing']);
+run('order/send', decision('NVO'));
+check('la compra se cortó: el cron lo retiene y lo envía con sus datos', [status($id), record($id)['state'], end(World::$requests)[1]['Orders'][0]['BillingData']['LegalDocument']], ['holded/csfm_analyzing', 'sent', '30123456']);
+$order = order(['quote_id' => 7002]);
+$id = (int)$order->getId();
+dispatch('sales_model_service_quote_submit_before', $order, new TestQuote(7002));
+dispatch('sales_order_save_after', $order);
+dispatch('sales_model_service_quote_submit_success', $order, new TestQuote(7002));
+check('la compra termina: se retiene en el momento', [status($id), record($id)['session_id'], record($id)['next_run'] <= time(), World::$cookies], ['holded/csfm_analyzing', SESSION, true, []]);
+
+World::$records = [$id => record($id)];
+run('order/send', decision('NVO'));
+World::$dieAfterSave = true;
+run('order/get', decision('APA'));
+check('se corta al guardar la decisión: no queda a medias', record($id)['state'], 'sent');
+World::$orders[$id]->setState('holded')->setStatus('csfm_analyzing')->setHoldBeforeState('processing')->setHoldBeforeStatus('processing');
+World::$decisions = [];
+World::$listener = static function () { throw new \RuntimeException('Payway: el pedido está en uso.'); };
+run('order/get', decision('APA'));
+check('el cobro no se pudo hacer: queda una tarea', [status($id), record($id)['state'], record($id)['next_run'] > time(), World::$decisions], ['processing/processing', 'done', true, []]);
+World::$listener = null;
+run('order/get');
+check('la tarea repite el aviso una sola vez', [World::$decisions, record($id)['next_run'], World::$requests], [[[$id, true, 'done']], 0, []]);
+World::$decisions = World::$records = [];
+$id = buy(order());
+run('order/send', decision('NVO'));
+World::$listener = static function (): void { throw new \RuntimeException('proceso cortado'); };
+webhook(['ID' => "AR-000000$id", 'Status' => 'APA']);
+World::$listener = null;
+webhook(['ID' => "AR-000000$id", 'Status' => 'APA']);
+check('si ClearSale repite la decisión, el aviso pendiente se completa', [World::$decisions, record($id)['next_run']], [[[$id, true, 'done']], 0]);
+foreach (['APA' => 'csfm_rejected', 'RPA' => 'complete'] as $first => $expected) {
+    World::$decisions = World::$records = [];
+    $id = buy(order());
+    run('order/send', decision('NVO'));
+    World::$listener = static function (): void { throw new \RuntimeException('proceso cortado'); };
+    webhook(['ID' => "AR-000000$id", 'Status' => $first]);
+    World::$listener = null;
+    World::$orders[$id]->setState('complete')->setStatus('complete');
+    webhook(['ID' => "AR-000000$id", 'Status' => 'FRD']);
+    check("$first sin terminar, pedido completo y después un fraude", World::$orders[$id]->getStatus(), $expected);
+}
+World::$decisions = World::$records = [];
+$id = buy(order());
+run('order/send', decision('NVO'));
+World::$listener = static function () { throw new \RuntimeException('en uso'); };
+run('order/get', decision('APA'));
+World::$listener = null;
+World::$orders[$id]->setState('canceled')->setStatus('canceled');
+run('order/get');
+check('si el pedido cambió, no se repite', [World::$decisions, record($id)['next_run']], [[], 0]);
+
+World::$decisions = World::$records = [];
+$id = buy(order());
+run('order/send', decision('NVO'));
+World::$orders[$id]->getPayment()->setAdditionalInformation('state', 'authorized');
+World::$listener = static function () { throw new \RuntimeException('en uso'); };
+run('order/get', decision('APA'));
+World::$orders[$id]->setStatus('picking');
+World::$listener = null;
+run('order/get');
+check('otro sistema cambió el estado visible: igual se avisa', [World::$decisions, record($id)['next_run']], [[[$id, true, 'done']], 0]);
+World::$decisions = World::$records = [];
+$id = buy(order());
+run('order/send', decision('NVO'));
+World::$orders[$id]->getPayment()->setAdditionalInformation('state', 'authorized');
+World::$listener = static function () { throw new \RuntimeException('en uso'); };
+run('order/get', decision('APA'));
+for ($i = 0; $i < 14; $i++) {
+    run('order/get');
+}
+World::$listener = null;
+check('si nunca se pudo cobrar, un comentario lo pide', [record($id)['next_run'], substr_count(notes($id), 'cobra o anula a mano')], [0, 1]);
+World::$records = [];
+$id = buy(order());
+World::$records[$id]['managed_status'] = null;
+World::$orders[$id]->setState('processing')->setStatus('processing');
+World::$breakSave = true;
+run('order/send', decision('NVO'));
+World::$breakSave = false;
+check('la base falla al retener: se reintenta', [record($id)['state'], record($id)['next_run'] > time()], ['queued', true]);
+run('order/send', decision('NVO'));
+check('y después se retiene y se envía', [record($id)['state'], status($id)], ['sent', 'holded/csfm_analyzing']);
+
 echo "Webhook: seguridad\n";
 reset_world();
 $id = buy(order());
@@ -576,7 +693,13 @@ check('por eso un duplicado es de otra tienda', record($id)['state'], 'failed');
 
 $id = buy(order());
 run('order/send', decision('ERR'));
+check('con un error conserva los datos de la tarjeta para el reenvío', (bool)record($id)['card'], true);
 check('tras un error de ClearSale, su aviso sí vale', [webhook(['ID' => "AR2-000000$id", 'Status' => 'APA']), status($id)], [200, 'processing/processing']);
+check('con la decisión se borran', record($id)['card'], null);
+$id = buy(order());
+run('order/send', decision('ERR'));
+webhook(['ID' => "AR2-000000$id", 'Status' => 'AMA']);
+check('si vuelve a análisis después de un error, se sigue consultando', [record($id)['state'], record($id)['next_run'] > time()], ['sent', true]);
 $id = buy(order());
 run('order/send', decision('ESTADO-DESCONOCIDO'));
 check('estado desconocido y largo: entra en la columna', [record($id)['state'], record($id)['code']], ['sent', 'ESTADO-DES']);

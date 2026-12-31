@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · **English** · [Português](guia.pt-BR.md)
 
-Documented version: 0.3.2. Last updated: December 31, 2026.
+Documented version: 0.3.3. Last updated: December 31, 2026.
 
 ## 1. Summary
 
@@ -15,7 +15,7 @@ This is an independent project. It is not an official product of ClearSale, Payw
 ## 2. Scope
 
 - **Only payment method:** Payway Argentina, with either of these two modules:
-  - **[Payway for Adobe Commerce](https://github.com/Pablovildo/payway-magento)**, code `csfm_payway`. This is the recommended one: it works with PHP 8.5 and can wait for the ClearSale decision before charging.
+  - **[Payway for Adobe Commerce](https://github.com/Pablovildo/payway-magento)**, code `csfm_payway`. Use version 0.1.3 or later. This is the recommended one: it works with PHP 8.5 and can wait for the ClearSale decision before charging.
   - **`Prisma_Decidir`**, code `decidir`, with or without its promotions add-on, `Prisma_DecidirPromotions`.
 - Orders paid with other methods are not sent.
 - The quality of the analysis depends on the data. The module sends card, buyer, product and device data. If an optional value is missing, it is left out; nothing is made up.
@@ -58,6 +58,7 @@ If Payway did not answer when charging, `csfm_payway` leaves the order in "Payme
 - **Refunds:** the module never refunds a charged payment. To refund a rejected order, release it first with **Unhold**.
 - **ClearSale does not answer:** it retries after 1, 5, 15, 60, 180, 360 and 720 minutes, about 22 hours in total. If everything fails, the order stays on hold with a comment.
 - **Repeated orders:** if ClearSale already had the order because a submission was cut off, the module keeps asking for its status. If it belongs to another store, it warns that the prefix is missing and does not accept decisions for it.
+- **Interruptions:** the order enters the queue in the same save that creates it. If the process is cut off, the cron holds it and sends it about five minutes later. If the decision did not get to charge or void in Payway, it is repeated every five minutes, up to 12 times; after that, a comment asks you to charge or void by hand.
 - **Errors:** a problem in the module does not interrupt the purchase. It is written to the log. If the order could not enter the queue, it is held and a comment says so.
 
 ## 4. Requirements
@@ -167,13 +168,13 @@ Important details:
 - **Document:** it goes with the billing data. In the shipping data, only if the same person receives the order.
 - **State and postal code:** ClearSale requires them. If missing, `XX` and `00000000` are sent.
 - **Argentine phones:** the prefixes 54, 9, 0 and 15 are removed and the area code is separated. Four-digit area codes stay with the number, because ClearSale accepts three.
-- **IP:** the address seen by the server or by the last proxy is used, not one the buyer can write. Cloudflare is recognized automatically. With another CDN, configure the server to receive the real IP.
+- **IP:** the address seen by the server or by the last proxy is used, not one the buyer can write. Cloudflare is recognized automatically. With another CDN, including Fastly on Adobe Commerce Cloud, check that the server receives the buyer's real IP.
 - **Card type:** debit is also reported as a card. ClearSale still has to confirm whether it prefers another type.
 
 ### Privacy and security
 
 - This module does not read or store the full card number or the CVV.
-- The cardholder and document are stored encrypted until ClearSale receives the order. If it can never be sent, they are deleted after seven days.
+- The cardholder and document are stored encrypted until ClearSale accepts the order. If it answers with an error, they are kept so the order can be sent again. If it cannot be sent, they are deleted after seven days.
 - The BIN, last 4 digits and expiry are the ones stored by the Payway module; this module does not copy them.
 - Customers see "En revisión" (under review) or "No aprobado" (not approved) in their account, not the word fraud.
 - Logs and comments hide credentials and email addresses.
@@ -202,8 +203,9 @@ Tests from December 30 and 31, 2026 with PHP 8.5 and the code of Magento Open So
 | Area | Status |
 |---|---|
 | Magento compilation and XML files | Correct |
-| Order data, hold, decisions, retries, duplicates and webhook | 89 checks with Magento's classes and simulated answers, without a database |
+| Order data, hold, decisions, retries, duplicates and webhook | 107 checks with Magento's classes and simulated answers, without a database |
 | Both modules together: hold, decision, charge, void and failures in between | 69 simulated checks, made during an audit. They are not in the repository |
+| Both modules together, at random | About 50,000 simulated purchases with interruptions, lost answers and errors at random points. No lost or double charges with the final version. They are not in the repository |
 | Login, submission and status check | Tested with the real ClearSale sandbox and a sample order, on Magento 2.4.8 and PHP 8.3 |
 | Fingerprint | Tested in a browser, with simulated ClearSale scripts |
 | Installed Adobe Commerce store: database, admin and cron | **Not tested** |
@@ -241,7 +243,7 @@ Tests from December 30 and 31, 2026 with PHP 8.5 and the code of Magento Open So
 | File in `src/` | Responsibility |
 |---|---|
 | `Observer/CaptureCard.php` | Cardholder and document from the Payway form |
-| `Observer/StartAnalysis.php` | Starts the analysis once the order is charged |
+| `Observer/StartAnalysis.php` | Queues the order when it is saved, and holds it when the purchase ends or the payment is confirmed |
 | `Model/Analysis.php` | Hold, submission, retries, checks and decision |
 | `Model/OrderMapper.php` | Converts the order to the ClearSale format |
 | `Model/PaywayPayment.php` | Card data stored by the Payway module |

@@ -36,6 +36,12 @@ class Analysis
     /** Esperas entre reintentos de envío, en minutos. */
     private const RETRY_MINUTES = [1, 5, 15, 60, 180, 360, 720];
 
+    /** Reintentos si la falla es de la tienda, por ejemplo de la base, y no de ClearSale. */
+    private const LOCAL_RETRIES = 3;
+
+    /** Margen para retener el pedido antes de que el cron lo tome. */
+    private const START_SECONDS = 300;
+
     /** Primeras esperas entre consultas; después, una por hora. */
     private const POLL_MINUTES = [5, 10, 15, 30];
     private const MAX_POLLS = 172; // Unos siete días.
@@ -46,6 +52,9 @@ class Analysis
 
     /** Si un proceso se corta durante una tarea, otro la retoma pasado este tiempo. */
     private const TASK_SECONDS = 300;
+
+    /** Veces que se avisa una decisión que otro módulo no pudo aplicar. */
+    private const MAX_NOTICES = 12;
 
     private Config $config;
     private Records $records;
@@ -83,25 +92,35 @@ class Analysis
     }
 
     /**
-     * Empieza el análisis de un pedido recién cobrado, o espera a que se confirme su pago.
+     * Anota el pedido en la cola, dentro de la transacción que lo crea: nunca hay un pedido pagado sin análisis.
      *
      * @param string $sessionId SessionID del navegador, o vacío
      * @param array $card Titular y documento
+     * @param int $delay Segundos hasta la primera tarea, por si la compra se corta antes de start()
      */
-    public function start(Order $order, string $sessionId, array $card): void
+    public function register(Order $order, string $sessionId, array $card, int $delay = 0): void
     {
         $isPaid = $order->getState() !== Order::STATE_PAYMENT_REVIEW;
-        $record = [
+        $this->records->create([
             'order_id' => (int)$order->getId(),
             'reference' => $this->mapper->reference($order),
             'session_id' => $sessionId !== '' ? $sessionId : $this->uuid(),
             'has_fingerprint' => $sessionId !== '' ? 1 : 0,
             'state' => $isPaid ? self::QUEUED : self::WAITING,
-            'next_run' => time(),
+            'next_run' => time() + $delay,
             'card' => array_filter($card) ? $this->encryptor->encrypt(json_encode($card)) : null,
-        ];
+        ]);
+    }
+
+    /** Empieza el análisis de un pedido recién cobrado, o espera a que se confirme su pago. */
+    public function start(Order $order, string $sessionId, array $card): void
+    {
+        $orderId = (int)$order->getId();
+        $isPaid = $order->getState() !== Order::STATE_PAYMENT_REVIEW;
         try {
-            $this->records->create($record);
+            if (!$this->records->find($orderId)) {
+                $this->register($order, $sessionId, $card, self::START_SECONDS);
+            }
         } catch (\Throwable $e) {
             $this->warnUnrecorded($order, $isPaid);
             throw $e;
@@ -110,6 +129,7 @@ class Analysis
         if ($isPaid) {
             $this->hold($order);
         }
+        $this->records->update($orderId, ['next_run' => time()]);
     }
 
     /** Sin fila no hay tarea que lo envíe: el comercio se entera por el pedido. */
@@ -233,6 +253,7 @@ class Analysis
         if (!$this->locks->lock($name, $wait)) {
             return false;
         }
+        $level = $this->level();
         try {
             $record = $this->records->find($orderId);
             if (!$record) {
@@ -240,6 +261,9 @@ class Analysis
             }
             $task($record);
             return true;
+        } catch (\Throwable $e) {
+            $this->unwind($level);
+            throw $e;
         } finally {
             $this->locks->unlock($name);
         }
@@ -311,7 +335,8 @@ class Analysis
         }
         if ($error) {
             $attempt = (int)$record['attempt'];
-            if ($error instanceof ApiException && $error->isRetryable() && isset(self::RETRY_MINUTES[$attempt])) {
+            $isRetryable = $error instanceof ApiException ? $error->isRetryable() : $attempt < self::LOCAL_RETRIES;
+            if ($isRetryable && isset(self::RETRY_MINUTES[$attempt])) {
                 $this->log->warning($record['reference'], 'envío fallido, se reintenta. ' . $error->getMessage(), $storeId);
                 $this->records->update($orderId, [
                     'attempt' => $attempt + 1,
@@ -327,10 +352,12 @@ class Analysis
             'state' => self::SENT,
             'known' => self::ACCEPTED,
             'code' => null, // Una respuesta igual a la anterior también es nueva.
-            'card' => null,
             'attempt' => 0,
             'next_run' => time() + self::POLL_MINUTES[0] * 60,
         ];
+        if (Status::group((string)$result['Status']) !== Status::ERROR) {
+            $fields['card'] = null; // Con un error hay que corregir y enviar otra vez, con los mismos datos.
+        }
         $this->records->update($orderId, $fields);
         $this->apply($this->records->find($orderId), (string)$result['Status'], $this->score($result));
     }
@@ -340,8 +367,17 @@ class Analysis
     {
         $orderId = (int)$record['order_id'];
         $attempt = (int)$record['attempt'] + 1;
+        if ($record['state'] === self::DONE && $attempt <= self::MAX_NOTICES) {
+            // La decisión se aplicó, pero el aviso a otros módulos no terminó.
+            $this->records->update($orderId, ['attempt' => $attempt]);
+            $this->announce($record);
+            return;
+        }
         if ($record['state'] !== self::SENT) {
             $this->records->update($orderId, ['next_run' => 0]);
+            if ($record['state'] === self::DONE) {
+                $this->warnUncharged($this->load($orderId));
+            }
             return;
         }
         try {
@@ -388,10 +424,15 @@ class Analysis
 
         $order = $this->load($orderId);
         $managed = (string)$record['managed_status'];
-        $isOurs = $managed !== '' && $order->getStatus() === $managed;
+        $isPending = $isFinal && $record['state'] === self::DONE && (int)$record['next_run'] > 0;
+        // Con un aviso sin terminar, el cobro pudo completar el pedido antes de anotar su estado nuevo.
+        $isOurs = $managed !== '' && ($order->getStatus() === $managed
+            || ($isPending && Status::group((string)$record['code']) === Status::APPROVED
+                && in_array($order->getState(), [Order::STATE_PROCESSING, Order::STATE_COMPLETE], true)));
         $isWaiting = $isFinal && $isOurs && $managed === self::STATUS_ANALYZING;
         $isNew = $code !== (string)$record['code'];
         $isApplied = false;
+        $note = '';
 
         if ($isNew || $isWaiting || $isError) {
             $note = 'ClearSale: ' . Status::label($code) . " ($code).";
@@ -409,36 +450,71 @@ class Analysis
                     }
                 }
             }
-            $this->save($order, $note);
         }
 
-        // Al final: si guardar el pedido falla, la próxima consulta lo vuelve a intentar.
         $fields = ['code' => $code, 'managed_status' => $managed !== '' ? $managed : null];
         if ($score !== '') {
             $fields['score'] = $score;
         }
+        if ($isFinal) {
+            $fields['card'] = null;
+        }
         $fields['state'] = $isFinal ? self::DONE : ($isError ? self::FAILED : self::SENT);
-        if ($fields['state'] !== self::SENT) {
+        if ($fields['state'] === self::SENT) {
+            if ($record['state'] !== self::SENT) {
+                // Un error había detenido las consultas.
+                $fields['next_run'] = time() + self::POLL_MINUTES[0] * 60;
+                $fields['attempt'] = 0;
+            }
+        } elseif (!$isPending) { // Repetir la decisión no borra el aviso que otro proceso dejó sin terminar.
             $fields['next_run'] = 0;
         }
-        $this->records->update($orderId, $fields);
         if ($isApplied) {
-            $isApproved = Status::group($code) === Status::APPROVED;
-            $this->announce($order, $isApproved);
-            if ($isApproved) {
-                // Cobrar puede completar el pedido. Con ese estado se reconoce un aviso de fraude posterior.
-                $this->records->update($orderId, ['managed_status' => $this->load($orderId)->getStatus()]);
-            }
+            // Queda una tarea hasta que el aviso termine: si el proceso se corta, el cobro no se pierde.
+            $fields['next_run'] = time() + self::TASK_SECONDS;
+            $fields['attempt'] = 0;
+        }
+        $this->saveBoth($order, $note, $fields);
+        if ($isApplied || $isPending) {
+            $this->announce($fields + $record);
         }
     }
 
-    private function announce(Order $order, bool $isApproved): void
+    /** Avisa a otros módulos que se aplicó una decisión. Si no pueden atenderla, se repite más tarde. */
+    private function announce(array $record): void
     {
-        try {
-            $this->events->dispatch(self::EVENT_DECISION, ['order' => $order, 'is_approved' => $isApproved]);
-        } catch (\Throwable $e) {
-            // La decisión ya está guardada: un problema de otro módulo no la deshace.
-            $this->log->error((string)$order->getIncrementId(), 'aviso de la decisión. ' . $e->getMessage());
+        $orderId = (int)$record['order_id'];
+        $order = $this->load($orderId);
+        $isApproved = Status::group((string)$record['code']) === Status::APPROVED;
+        $fields = ['next_run' => 0];
+        // Por estado interno: otro sistema puede usar un estado visible propio.
+        $isCurrent = $isApproved
+            ? !in_array($order->getState(), [Order::STATE_HOLDED, Order::STATE_CANCELED, Order::STATE_CLOSED], true)
+            : $order->getState() === Order::STATE_HOLDED;
+        if ($isCurrent) {
+            try {
+                $this->events->dispatch(self::EVENT_DECISION, ['order' => $order, 'is_approved' => $isApproved]);
+            } catch (\Throwable $e) {
+                // La decisión ya está guardada: un problema de otro módulo no la deshace.
+                $this->log->error((string)$order->getIncrementId(), 'aviso de la decisión. ' . $e->getMessage());
+                return;
+            }
+            if ($isApproved) {
+                // Cobrar puede completar el pedido. Con ese estado se reconoce un aviso de fraude posterior.
+                $fields['managed_status'] = $this->load($orderId)->getStatus();
+            }
+        }
+        $this->records->update($orderId, $fields);
+        if (!$isCurrent) {
+            $this->warnUncharged($order);
+        }
+    }
+
+    /** La decisión no llegó a Payway: alguien tiene que cobrar o anular. */
+    private function warnUncharged(Order $order): void
+    {
+        if ($order->getPayment()->getAdditionalInformation('state') === 'authorized') {
+            $this->save($order, 'ClearSale: ' . __('El pago está autorizado pero sin cobrar: cobra o anula a mano.'));
         }
     }
 
@@ -468,8 +544,41 @@ class Analysis
             return;
         }
         $this->setHeld($order, self::STATUS_ANALYZING);
-        $this->save($order, (string)__('ClearSale: retenido hasta tener una decisión.'));
-        $this->records->update((int)$order->getId(), ['managed_status' => self::STATUS_ANALYZING]);
+        $this->saveBoth(
+            $order,
+            (string)__('ClearSale: retenido hasta tener una decisión.'),
+            ['managed_status' => self::STATUS_ANALYZING]
+        );
+    }
+
+    /** Guarda el pedido y su registro juntos: un corte no deja uno sin el otro. */
+    private function saveBoth(Order $order, string $note, array $fields): void
+    {
+        $level = $this->level();
+        $this->orderResource->beginTransaction();
+        try {
+            if ($note !== '') {
+                $this->save($order, $note);
+            }
+            $this->records->update((int)$order->getId(), $fields);
+            $this->orderResource->commit();
+        } catch (\Throwable $e) {
+            $this->unwind($level);
+            throw $e;
+        }
+    }
+
+    private function level(): int
+    {
+        return (int)$this->orderResource->getConnection()->getTransactionLevel();
+    }
+
+    /** Magento no cierra su transacción si otra extensión lanza un Error: quedaría abierta para los demás pedidos. */
+    private function unwind(int $level): void
+    {
+        while ($this->level() > $level) {
+            $this->orderResource->rollBack();
+        }
     }
 
     /**
@@ -491,12 +600,11 @@ class Analysis
     {
         $order = $this->load((int)$record['order_id']);
         $message = $this->log->redact($message, (int)$order->getStoreId());
-        $this->records->update((int)$record['order_id'], ['state' => self::FAILED, 'next_run' => 0]);
         $this->log->error($record['reference'], $message, (int)$order->getStoreId());
-        $this->save($order, (string)__(
+        $this->saveBoth($order, (string)__(
             'ClearSale: el pedido no se pudo analizar. %1 Corrige el problema y usa "Enviar a ClearSale o actualizar".',
             $message
-        ));
+        ), ['state' => self::FAILED, 'next_run' => 0]);
     }
 
     private function comment(int $orderId, string $note): void

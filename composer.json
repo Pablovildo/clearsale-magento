@@ -2,7 +2,7 @@
     "name": "pablovildo/clearsale-magento",
     "description": "Antifraude ClearSale para Adobe Commerce 2.4.9, con los datos de tarjeta de Payway Argentina",
     "type": "magento2-module",
-    "version": "0.3.2",
+    "version": "0.3.3",
     "license": "GPL-2.0-or-later",
     "require": {
         "php": "~8.4.0||~8.5.0",

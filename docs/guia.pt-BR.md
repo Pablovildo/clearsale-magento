@@ -2,7 +2,7 @@
 
 [Español](guia.es.md) · [English](guide.en.md) · **Português**
 
-Versão documentada: 0.3.2. Última atualização: 31 de dezembro de 2026.
+Versão documentada: 0.3.3. Última atualização: 31 de dezembro de 2026.
 
 ## 1. Resumo
 
@@ -15,7 +15,7 @@ Este módulo conecta uma loja **Adobe Commerce 2.4.9** (a versão comercial do M
 ## 2. Escopo
 
 - **Único meio de pagamento:** Payway Argentina, com qualquer um destes dois módulos:
-  - **[Payway para Adobe Commerce](https://github.com/Pablovildo/payway-magento)**, código `csfm_payway`. É o recomendado: funciona com PHP 8.5 e pode esperar a decisão da ClearSale antes de cobrar.
+  - **[Payway para Adobe Commerce](https://github.com/Pablovildo/payway-magento)**, código `csfm_payway`. Use a versão 0.1.3 ou posterior. É o recomendado: funciona com PHP 8.5 e pode esperar a decisão da ClearSale antes de cobrar.
   - **`Prisma_Decidir`**, código `decidir`, com ou sem seu complemento de promoções, `Prisma_DecidirPromotions`.
 - Pedidos com outros meios de pagamento não são enviados.
 - A qualidade da análise depende dos dados. O módulo envia os do cartão, do comprador, dos produtos e do dispositivo. Se falta um dado opcional, ele é omitido; nada é inventado.
@@ -58,6 +58,7 @@ Se a Payway não respondeu na cobrança, o `csfm_payway` deixa o pedido em "Paym
 - **Reembolsos:** o módulo nunca reembolsa um pagamento cobrado. Para reembolsar um pedido recusado, primeiro é preciso liberá-lo com **Unhold**.
 - **A ClearSale não responde:** há novas tentativas após 1, 5, 15, 60, 180, 360 e 720 minutos, cerca de 22 horas no total. Se tudo falha, o pedido continua retido e fica um comentário.
 - **Pedidos repetidos:** se a ClearSale já tinha o pedido porque um envio foi interrompido, o módulo continua consultando seu status. Se é de outra loja, avisa que falta o prefixo e não aceita decisões sobre ele.
+- **Interrupções:** o pedido entra na fila no mesmo salvamento que o cria. Se o processo for interrompido, o cron o retém e o envia cerca de cinco minutos depois. Se a decisão não chegou a cobrar ou anular na Payway, ela é repetida a cada cinco minutos, até 12 vezes; depois, um comentário pede para cobrar ou anular à mão.
 - **Erros:** um problema do módulo não interrompe a compra. Fica no registro. Se o pedido não pôde entrar na fila, ele é retido e um comentário avisa.
 
 ## 4. Requisitos
@@ -167,13 +168,13 @@ Detalhes importantes:
 - **Documento:** vai com os dados de cobrança. Nos de entrega, somente se a mesma pessoa recebe.
 - **Província e CEP:** são obrigatórios para a ClearSale. Se faltam, são enviados `XX` e `00000000`.
 - **Telefones argentinos:** são removidos os prefixos 54, 9, 0 e 15, e o código de área é separado. Os de quatro dígitos vão junto com o número, porque a ClearSale aceita três.
-- **IP:** é usado o endereço visto pelo servidor ou pelo último proxy, não o que o comprador pode escrever. A Cloudflare é reconhecida automaticamente. Com outra CDN, configure o servidor para receber o IP real.
+- **IP:** é usado o endereço visto pelo servidor ou pelo último proxy, não o que o comprador pode escrever. A Cloudflare é reconhecida automaticamente. Com outra CDN, incluindo a Fastly no Adobe Commerce na nuvem, verifique se o servidor recebe o IP real do comprador.
 - **Tipo de cartão:** o débito também é informado como cartão. Falta confirmar com a ClearSale se prefere outro tipo.
 
 ### Privacidade e segurança
 
 - Este módulo não lê nem guarda o número completo do cartão nem o CVV.
-- O titular e o documento são guardados criptografados até a ClearSale receber o pedido. Se nunca for possível enviar, são apagados após sete dias.
+- O titular e o documento são guardados criptografados até a ClearSale aceitar o pedido. Se ela responder com um erro, são mantidos para permitir o reenvio. Se não for possível enviar, são apagados após sete dias.
 - O BIN, os últimos 4 dígitos e a validade são os guardados pelo módulo da Payway; este módulo não os copia.
 - O cliente vê "En revisión" (em revisão) ou "No aprobado" (não aprovado) em sua conta, não a palavra fraude.
 - Os registros e os comentários ocultam credenciais e e-mails.
@@ -202,8 +203,9 @@ Testes de 30 e 31 de dezembro de 2026 com PHP 8.5 e o código do Magento Open So
 | Área | Estado |
 |---|---|
 | Compilação do Magento e arquivos XML | Correta |
-| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 89 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
+| Dados do pedido, retenção, decisões, novas tentativas, duplicados e webhook | 107 verificações com as classes do Magento e respostas simuladas, sem banco de dados |
 | Os dois módulos juntos: retenção, decisão, cobrança, anulação e falhas intermediárias | 69 verificações simuladas, feitas durante uma auditoria. Não estão no repositório |
+| Os dois módulos juntos, ao acaso | Cerca de 50.000 compras simuladas com interrupções, respostas perdidas e erros em pontos aleatórios. Sem cobranças perdidas nem duplicadas com a versão final. Não estão no repositório |
 | Login, envio e consulta | Testado com o sandbox real da ClearSale e um pedido de exemplo, com Magento 2.4.8 e PHP 8.3 |
 | Fingerprint | Testado em navegador, com os scripts da ClearSale simulados |
 | Loja Adobe Commerce instalada: banco de dados, painel e cron | **Não testado** |
@@ -241,7 +243,7 @@ Testes de 30 e 31 de dezembro de 2026 com PHP 8.5 e o código do Magento Open So
 | Arquivo em `src/` | Responsabilidade |
 |---|---|
 | `Observer/CaptureCard.php` | Titular e documento do formulário da Payway |
-| `Observer/StartAnalysis.php` | Início da análise quando o pedido já foi cobrado |
+| `Observer/StartAnalysis.php` | Registra o pedido ao salvá-lo e o retém ao terminar a compra ou ao confirmar o pagamento |
 | `Model/Analysis.php` | Retenção, envio, novas tentativas, consultas e decisão |
 | `Model/OrderMapper.php` | Converte o pedido para o formato da ClearSale |
 | `Model/PaywayPayment.php` | Dados de cartão guardados pelo módulo da Payway |
